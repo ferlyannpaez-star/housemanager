@@ -2,10 +2,10 @@
    Keeps a copy of the app files so the app opens without internet.
    Network first: when online you always get the newest files (code updates arrive on reload);
    offline, the saved copy is used. Household data is not here — it stays in IndexedDB. */
-const CACHE = 'mhm-app-v3';
+const CACHE = 'mhm-app-v4';
 const FILES = [
   './', './index.html', './manifest.webmanifest', './css/app.css', './css/print.css',
-  './js/recipe-book.js', './js/seed.js', './js/engine.js', './js/payroll.js', './js/handbook-text.js', './js/phase4.js', './js/app.js',
+  './js/recipe-book.js', './js/seed.js', './js/engine.js', './js/payroll.js', './js/handbook-text.js', './js/phase4.js', './js/cloud.js', './js/app.js',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png',
 ];
 

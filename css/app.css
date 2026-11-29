@@ -191,6 +191,10 @@ tr.derived-row td { color: var(--ink-3); background: #faf8f3; }
 .chip.cat-family { background: #fbe9e7; color: #a33a2a; } .chip.cat-work { background: #e6eefb; color: #2c5d8f; } .chip.cat-school { background: #fdf0e1; color: #9a4f0c; } .chip.cat-holiday { background: #e8f2ec; color: #2f6d4a; }
 .ev-cats label { padding: 4px 10px; border: 1px solid var(--line); border-radius: 8px; } .ev-cats label:has(input:checked) { background: #e8f2ec; border-color: #9cc3ad; font-weight: 600; }
 .rf-link { background: #f3f8f5; border: 1px solid #cfe2d6; border-radius: 10px; padding: 10px 12px; }
+/* OneDrive sync indicator in the menu */
+.sync-chip { margin: 0 12px 10px; padding: 5px 9px; border-radius: 8px; font-size: 12px; cursor: pointer; background: rgba(255,255,255,.12); color: #fff; display: flex; gap: 6px; align-items: center; }
+.sync-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sync-chip.s-ok { background: rgba(120, 200, 150, .28); } .sync-chip.s-error, .sync-chip.s-conflict { background: rgba(230, 90, 80, .45); } .sync-chip.s-offline { background: rgba(240, 180, 60, .4); }
 /* Print preview (shown before printing) */
 #print-preview { position: fixed; inset: 0; z-index: 2000; background: #4b5563; display: flex; flex-direction: column; }
 #print-preview .pp-bar { display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: #fff; border-bottom: 1px solid var(--line); flex-wrap: wrap; }

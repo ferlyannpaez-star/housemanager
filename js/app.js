@@ -246,10 +246,52 @@
   const ui = { view: 'today', date: todayStr(), staffTab: 'overview', taskCat: '', taskQ: '', showInactive: false, showExited: false };
   let weekCache = {};
   const saveFailed = () => toast('Could not save — device storage is full. Download a backup and remove some photos.');
-  const persist = () => {
+  const persistLocal = () => {
     if (useIdb) { idbSet('state', state).catch(saveFailed); return true; }
     try { localStorage.setItem(KEY, JSON.stringify(state)); return true; } catch (e) { saveFailed(); return false; }
   };
+  /** Save on this device, then (if connected) to OneDrive a few seconds later. */
+  const persist = () => { const ok = persistLocal(); if (MHM.Cloud) MHM.Cloud.changed(); return ok; };
+  const actorName = () => { const u = MHM.Cloud && MHM.Cloud.signedIn() && MHM.Cloud.user(); return (u && u.name) || 'Owner'; };
+  // ---------- OneDrive sync status and conflicts ----------
+  const SYNC_ICON = { ok: '☁️ ✓', busy: '☁️ …', pending: '☁️ …', offline: '☁️ ⚠', error: '☁️ ⚠', conflict: '☁️ ⚠', off: '☁️' };
+  function syncChip() {
+    if (!MHM.Cloud) return '<div id="sync-chip"></div>';
+    const s = MHM.Cloud.status();
+    return `<div id="sync-chip" class="sync-chip s-${s.state}" data-act="nav" data-v="settings" title="${esc(s.text)}">${SYNC_ICON[s.state] || '☁️'} <span>${esc(s.state === 'off' ? 'OneDrive: off' : s.text)}</span></div>`;
+  }
+  /** Settings card: connect this device to OneDrive (personal Microsoft account). */
+  function cloudCard() {
+    const C = MHM.Cloud; if (!C) return '<div id="cloud-card"></div>';
+    const s = C.status(), u = C.user(), L = C.location(), last = C.lastSync();
+    const tone = { ok: 'info', busy: 'info', pending: 'info', off: 'info', offline: 'warn', error: 'bad', conflict: 'warn' }[s.state] || 'info';
+    return `<div class="card" id="cloud-card"><h2>☁️ OneDrive sync <span class="chip">test</span></h2>
+      <p class="small">Save the household to <b>your personal OneDrive</b> so your phone and PC (and your husband's, once you share the folder) use the same data. Each device still keeps a copy and works offline; changes are saved to OneDrive a few seconds after you make them.</p>
+      <div class="alert ${tone}">${esc(s.text)}</div>
+      ${!C.supported() ? '<div class="alert warn">You opened the app as a file. Microsoft sign-in only works from the web address: open <b>montalbanhousemanager.netlify.app</b> (or http://localhost:8765) to connect OneDrive.</div>' : ''}
+      ${C.signedIn() ? `<div class="list">
+          <div class="li"><span class="grow">Signed in as <b>${esc((u && u.name) || 'Microsoft account')}</b> ${u && u.email ? '<span class="muted small">' + esc(u.email) + '</span>' : ''}</span><button class="btn sm" data-act="cloud-signout">Sign out</button></div>
+          <div class="li"><span class="grow">Household file: <b>${esc(L.label)}</b> › ${esc(C.FILE)}</span>${L.own ? '' : '<button class="btn sm" data-act="cloud-own">Use my own folder</button>'}</div>
+          <div class="li"><span class="grow small muted">${last ? 'Last synced change on this device: #' + esc(String(last.rev)) : 'Not synced yet'}</span><button class="btn sm primary" data-act="cloud-sync">Sync now</button></div></div>
+        <details style="margin-top:10px"><summary class="small">Share with your husband / use a shared folder</summary>
+          <ol class="small" style="margin:6px 0 8px 18px;padding:0">
+            <li>In OneDrive (onedrive.live.com), open <b>My files › ${esc(C.FOLDER)}</b>, choose <b>Share</b>, add his Microsoft account email, allow <b>editing</b>, and copy the link.</li>
+            <li>On his phone or PC: open the Netlify site, sign in here with <b>his</b> Microsoft account, paste the link below and click <b>Use this folder</b>.</li></ol>
+          <div class="row"><input class="inp" id="cloud-share-link" style="flex:1;min-width:240px" placeholder="https://1drv.ms/f/…  (link to the shared ${esc(C.FOLDER)} folder)"><button class="btn" data-act="cloud-shared">Use this folder</button></div></details>
+        <details style="margin-top:8px"><summary class="small">Replace one copy with the other</summary>
+          <div class="row" style="margin-top:6px"><button class="btn" data-act="cloud-push">Replace the OneDrive copy with this device's data</button><button class="btn" data-act="cloud-pull">Replace this device's data with the OneDrive copy</button></div></details>`
+        : `<div class="row"><button class="btn primary" data-act="cloud-signin" ${C.supported() && C.clientId() ? '' : 'disabled'}>Sign in with Microsoft</button>
+            <span class="small muted">Uses your personal Microsoft (Outlook / Microsoft 365) account. The app can only read and write files you give it access to.</span></div>`}
+      <details style="margin-top:10px"${C.clientId() ? '' : ' open'}><summary class="small">Setup: Application (client) ID</summary>
+        <form data-form="ms-client" class="row" style="margin-top:6px"><input class="inp" name="clientId" style="flex:1;min-width:260px" value="${esc(C.clientId())}" placeholder="e.g. 1a2b3c4d-…  (from the Microsoft app registration)">
+          <button class="btn" type="submit">Save</button></form>
+        <div class="small muted" style="margin-top:4px">Sign-in return address to register (Single-page application): <code>${esc(C.supported() ? C.redirectUri() : 'https://montalbanhousemanager.netlify.app/')}</code></div></details></div>`;
+  }
+  function cloudConflictModal(info) {
+    modal('OneDrive and this device both changed', `<p>Since the last sync, data was changed <b>on this device</b> and also <b>in OneDrive</b>${info.remoteBy ? ' (last saved by ' + esc(info.remoteBy) + (info.remoteAt ? ', ' + esc(info.remoteAt.slice(0, 16).replace('T', ' ')) : '') + ')' : ''}.</p>
+      <p>Choose which copy to keep. The other copy's latest changes will be lost, so download an encrypted backup first if unsure (Settings).</p>`,
+      `<button class="btn" data-act="close">Decide later</button><button class="btn" data-act="cloud-pull">Use OneDrive's copy</button><button class="btn primary" data-act="cloud-push">Keep this device's copy</button>`);
+  }
 
   // ---------- encrypted backup files (AES-GCM 256, key from password via PBKDF2-SHA256) ----------
   const b64 = buf => { const b = new Uint8Array(buf); let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); };
@@ -281,7 +323,7 @@
   };
   function commit(action, detail) {
     state._rev = (state._rev || 0) + 1;
-    state.audit.unshift({ at: new Date().toISOString(), user: 'Owner', action, detail: detail || '' });
+    state.audit.unshift({ at: new Date().toISOString(), user: actorName(), action, detail: detail || '' });
     if (state.audit.length > 500) state.audit.length = 500;
     weekCache = {};
     persist(); render();
@@ -321,7 +363,7 @@
     ['training', '🎓', 'Training'], ['handbook', '📘', 'Handbook'], ['reports', '📊', 'Reports'],
   ];
   function renderNav() {
-    document.getElementById('nav').innerHTML = `<div class="brand">${esc(state.settings.householdName)}<small>Home Manager · Phase 4 prototype</small></div>` +
+    document.getElementById('nav').innerHTML = `<div class="brand">${esc(state.settings.householdName)}<small>Home Manager</small></div>${syncChip()}` +
       NAV.map(n => n ? `<a data-act="nav" data-v="${n[0]}" class="${ui.view === n[0] ? 'on' : ''}${n[3] ? ' later' : ''}"><span>${n[1]}</span>${esc(n[2])}${n[3] ? `<span class="tag">Phase ${n[3]}</span>` : ''}</a>` : '<div class="sep"></div>').join('');
   }
   function render() {
@@ -1298,8 +1340,10 @@
         <div class="row" style="margin-top:10px"><button class="btn primary" type="submit">Save vehicles</button><button class="btn" type="button" data-act="vehicle-add">+ Add vehicle</button>
         <span class="small muted">Registration, insurance and PMS show in the Year view and in Coming up.</span></div></form></div>
       <div style="height:16px"></div>
+      ${cloudCard()}
+      <div style="height:16px"></div>
       <div class="grid g2"><div class="card"><h2>Data on this device</h2>
-        <p class="small">Everything is saved in this browser on this device only (no cloud). Download an encrypted backup at least monthly and keep it off this device — if the device is lost or the browser data is cleared, only the backup can bring the records back.</p>
+        <p class="small">${MHM.Cloud && MHM.Cloud.signedIn() ? 'This device keeps its own copy and saves every change to OneDrive (see OneDrive sync above).' : 'Everything is saved in this browser on this device only.'} Download an encrypted backup at least monthly and keep it off this device — if the device is lost or the browser data is cleared, only the backup or OneDrive can bring the records back.</p>
         <div class="${backupDue(todayStr()) ? 'alert warn' : 'alert info'}">Last backup: ${state.lastBackupAt ? fmtD(state.lastBackupAt.slice(0, 10)) : 'never'}${backupDue(todayStr()) ? ' — a backup is due.' : ''}</div>
         <div class="small muted" id="storage-est" style="margin-bottom:8px"></div>
         <div class="row"><button class="btn primary" data-act="export">🔒 Download encrypted backup</button><button class="btn" data-act="import">⬆ Restore from backup</button>
@@ -3281,6 +3325,18 @@
     'meal-tab': ds => { ui.mealTab = ds.v; render(); },
     recipe: ds => recipeModal(ds.id),
     'print-cal': () => printCalendar(),
+    // OneDrive sync
+    'cloud-signin': async () => { try { await MHM.Cloud.signIn(); } catch (e) { toast(e.message); } },
+    'cloud-signout': () => { if (!confirm('Sign out of Microsoft on this device? This device keeps its own copy of the data; nothing is deleted from OneDrive.')) return; MHM.Cloud.signOut(); render(); },
+    'cloud-sync': () => MHM.Cloud.sync(),
+    'cloud-push': () => { if (!confirm('Replace the OneDrive copy with the data on this device? Changes saved to OneDrive from other devices since the last sync will be lost.')) return; closeModal(); MHM.Cloud.sync({ force: 'push' }); },
+    'cloud-pull': () => { if (!confirm('Replace the data on this device with the OneDrive copy? Changes on this device that were not synced will be lost.')) return; closeModal(); MHM.Cloud.sync({ force: 'pull' }); },
+    'cloud-own': () => { if (!confirm('Switch back to the household file in your own OneDrive?')) return; MHM.Cloud.useOwnFolder(); MHM.Cloud.sync(); render(); },
+    'cloud-shared': async () => {
+      const link = (document.getElementById('cloud-share-link') || {}).value || '';
+      if (!/^https?:\/\//.test(link.trim())) { toast('Paste the OneDrive share link of the folder first.'); return; }
+      try { await MHM.Cloud.useSharedFolder(link); toast('Using the shared folder.'); render(); MHM.Cloud.sync(); } catch (e) { toast('Could not open that link: ' + e.message); }
+    },
     'pp-close': () => { const ov = document.getElementById('print-preview'); if (ov) ov.remove(); },
     'pp-print': () => { const ov = document.getElementById('print-preview'); if (ov) ov.remove(); setTimeout(() => window.print(), 50); },
     'hb-print': ds => printHandbook(ds.v),
@@ -3385,7 +3441,7 @@
     },
     import: () => document.getElementById('import-input').click(),
     'clear-history': () => { if (!confirm('Clear stored past schedules? Past days will be re-generated from current settings (marks are kept).')) return; state.history = {}; commit('Cleared stored past schedules'); },
-    reset: () => { if (!confirm('Replace ALL data on this device with the sample data? Download a backup first. This cannot be undone.')) return; state = MHM.Seed.create(); state.startedOn = todayStr(); weekCache = {}; commit('Reset to sample data'); },
+    reset: () => { if (!confirm('Replace ALL data on this device with the sample data? Download a backup first. This cannot be undone.' + (MHM.Cloud && MHM.Cloud.signedIn() ? '\n\nYou are connected to OneDrive: the OneDrive copy will be replaced too.' : ''))) return; state = MHM.Seed.create(); state.startedOn = todayStr(); weekCache = {}; commit('Reset to sample data'); },
   };
 
   const FORMS = {
@@ -3538,6 +3594,11 @@
     blocks: fd => {
       state.fixedBlocks.forEach(b => { b.name = fd.get('name_' + b.id); b.start = fd.get('start_' + b.id); b.end = fd.get('end_' + b.id); b.blocking = !!fd.get('blocking_' + b.id); b.protected = !!fd.get('protected_' + b.id); b.show = !!fd.get('show_' + b.id); });
       commit('Edited fixed blocks');
+    },
+    'ms-client': fd => {
+      const id = String(fd.get('clientId') || '').trim();
+      if (id && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) { toast('That doesn\'t look like an Application (client) ID — it has the form 1a2b3c4d-1234-…'); return; }
+      MHM.Cloud.setClientId(id); toast(id ? 'Saved. You can now sign in with Microsoft.' : 'Cleared.'); render();
     },
     members: fd => {
       state.members.forEach(m => { m.name = fd.get('name_' + m.id); m.role = fd.get('role_' + m.id); m.birthday = fd.get('bd_' + m.id) || ''; m.birthYear = m.birthday ? m.birthday.slice(0, 4) : fd.get('by_' + m.id); m.notes = fd.get('notes_' + m.id); m.avoid = fd.get('avoid_' + m.id) || ''; });
@@ -4107,8 +4168,17 @@
   (async () => {
     state = await loadState();
     if (!state.startedOn) state.startedOn = todayStr();
-    persist();
+    persistLocal();
     render();
+    if (MHM.Cloud) { // OneDrive sync (personal Microsoft account)
+      MHM.Cloud.onStatus(() => { const el = document.getElementById('sync-chip'); if (el) el.outerHTML = syncChip(); if (ui.view === 'settings' && !document.querySelector('#modal-root .modal')) { const c = document.getElementById('cloud-card'); if (c) c.outerHTML = cloudCard(); } });
+      MHM.Cloud.boot({
+        getState: () => state,
+        setState: (s, why) => { state = upgrade(s); weekCache = {}; persistLocal(); render(); toast(why); },
+        conflict: info => cloudConflictModal(info),
+        currentView: () => ui.view,
+      }).then(v => { if (typeof v === 'string' && v && VIEWS[v]) { ui.view = v; render(); toast('Signed in to Microsoft.'); } });
+    }
     attachFormats();
     // ask the browser not to clear this data automatically under storage pressure
     try { if (navigator.storage && navigator.storage.persist) state._persisted = await navigator.storage.persist(); } catch (e) { /* not supported */ }
