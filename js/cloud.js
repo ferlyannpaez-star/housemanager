@@ -1,189 +1,207 @@
-/* Montalban Home Manager — OneDrive sync (personal Microsoft account), added 29 Nov 2026.
-   Sign-in: Microsoft identity platform, authorization code + PKCE for single-page apps (no library).
-   Data: the whole household (one JSON object, as on the device) saved as household.json in a OneDrive folder.
-   Conflicts: each save sends the file's eTag (If-Match); if someone else saved first, the owner chooses which copy to keep.
-   Works from https://… (Netlify) and http://localhost:8765 — not when index.html is opened as a file (Microsoft can't
-   send the sign-in back to a file). Tokens stay in this browser's localStorage. */
+/* Montalban Home Manager — shared data through Supabase (29 Nov 2026; replaces the OneDrive try-out,
+   kept in archive/cloud-onedrive.js).
+   Sign-in: Supabase email + password (accounts are added by the owner in the Supabase dashboard).
+   Data: the whole household (one JSON object, as on the device) in one row of public.household_state,
+   with a version number. Each save says which version it started from; if someone else saved first the
+   owner chooses which copy to keep. Security: row-level security + the functions in supabase-setup.sql.
+   Plain fetch() to the Supabase REST endpoints, no library. Works from the Netlify site, from
+   localhost and from the file. Only the public "anon / publishable" key is ever used here — never the
+   service_role / secret key. Tokens stay in this browser's localStorage. */
 (function (root) {
   'use strict';
-  // Application (client) ID from the app registration (Microsoft Entra). Can also be set in Settings on each device.
-  const DEFAULT_CLIENT_ID = '';
-  const AUTH = 'https://login.microsoftonline.com/consumers/oauth2/v2.0'; // personal Microsoft accounts
-  const GRAPH = 'https://graph.microsoft.com/v1.0';
-  const SCOPES = 'openid profile offline_access User.Read Files.ReadWrite.All';
-  const FOLDER = 'Home Manager', FILE = 'household.json';
-  const LS = { client: 'mhm.ms.clientId', tok: 'mhm.ms.tokens', pkce: 'mhm.ms.pkce', loc: 'mhm.ms.location', sync: 'mhm.ms.sync', user: 'mhm.ms.user' };
+  // Can be filled in once so every device is set up already; otherwise entered in Settings on each device.
+  const DEFAULT_URL = '';
+  const DEFAULT_KEY = '';
+  const LS = { url: 'mhm.sb.url', key: 'mhm.sb.key', tok: 'mhm.sb.tokens', user: 'mhm.sb.user', sync: 'mhm.sb.sync', house: 'mhm.sb.household', recovery: 'mhm.sb.recovery' };
+  const PAUSED = 'Can\'t reach Supabase. A free project pauses after about a week without use: open supabase.com/dashboard, pick the project and click Restore, then try again in a few minutes.';
 
   const get = k => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } };
   const put = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage blocked */ } };
   const listeners = [];
-  let status = { state: 'off', text: 'Not connected to OneDrive' }, host = null, timer = null, busy = false, pollTimer = null;
-  const setStatus = (state, text) => { status = { state, text, at: new Date().toISOString() }; listeners.forEach(f => { try { f(status); } catch (e) { /* ignore */ } }); };
+  let status = { state: 'off', text: 'Not connected' }, host = null, timer = null, busy = false, again = false, pollTimer = null, wired = false, members = null;
+  const notify = () => listeners.forEach(f => { try { f(status); } catch (e) { /* ignore */ } });
+  const setStatus = (state, text) => { status = { state, text, at: new Date().toISOString() }; notify(); };
 
-  const clientId = () => (localStorage.getItem(LS.client) || DEFAULT_CLIENT_ID || '').trim();
-  const supported = () => /^https?:$/.test(location.protocol);
-  const redirectUri = () => location.origin + location.pathname.replace(/index\.html$/, '');
+  const config = () => ({ url: String(get(LS.url) || DEFAULT_URL || '').trim().replace(/\/+$/, ''), key: String(get(LS.key) || DEFAULT_KEY || '').trim() });
+  const configured = () => { const c = config(); return !!(c.url && c.key); };
+  function setConfig(url, key) {
+    url = String(url || '').trim().replace(/\/+$/, ''); key = String(key || '').trim();
+    if (url && !/^https:\/\/[a-z0-9-]+\.supabase\.(co|in)$/i.test(url)) throw new Error('The Project URL looks like https://abcdefghijkl.supabase.co');
+    if (key && /service_role|^sb_secret_/i.test(key + decodeRole(key))) throw new Error('That is the secret (service_role) key. Never put it in the app — use the anon / publishable key.');
+    const changedProject = url !== config().url;
+    put(LS.url, url || null); put(LS.key, key || null);
+    if (changedProject) [LS.tok, LS.user, LS.sync, LS.house].forEach(k => put(k, null));
+  }
+  function decodeRole(key) { try { return JSON.parse(atob(key.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).role || ''; } catch (e) { return ''; } }
+  const supported = () => true;
   const signedIn = () => !!(get(LS.tok) || {}).refresh;
 
-  // ---------- PKCE helpers ----------
-  const b64url = buf => btoa(String.fromCharCode.apply(null, new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  const randomStr = n => b64url(crypto.getRandomValues(new Uint8Array(n)));
-  async function challenge(verifier) { return b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))); }
+  // ---------- HTTP ----------
+  async function call(path, opts) {
+    opts = opts || {};
+    const c = config(); if (!c.url || !c.key) throw new Error('Enter the Supabase Project URL and anon key first (Settings > Shared data).');
+    const headers = Object.assign({ apikey: c.key, 'Content-Type': 'application/json' }, opts.headers || {});
+    if (opts.auth !== false) headers.Authorization = 'Bearer ' + await accessToken();
+    let res;
+    try { res = await fetch(c.url + path, { method: opts.method || 'GET', headers, body: opts.body == null ? undefined : JSON.stringify(opts.body) }); }
+    catch (e) { const err = new Error(navigator.onLine === false ? 'offline' : PAUSED); err.network = true; throw err; }
+    if (res.status === 401 && opts.auth !== false && !opts.retried) { put(LS.tok, Object.assign(get(LS.tok) || {}, { exp: 0 })); return call(path, Object.assign({}, opts, { retried: true })); }
+    const text = await res.text(); let j = null; try { j = text ? JSON.parse(text) : null; } catch (e) { j = text; }
+    if (!res.ok) {
+      if ([502, 503, 504, 540].includes(res.status)) throw new Error(PAUSED);
+      const msg = (j && (j.error_description || j.msg || j.message || j.error)) || ('Supabase error ' + res.status);
+      const err = new Error(/Could not find the function|relation .* does not exist|schema cache/i.test(msg) ? 'The database is not set up yet: run supabase-setup.sql in Supabase > SQL Editor.' : msg);
+      err.status = res.status; throw err;
+    }
+    return j;
+  }
+  const rpc = (fn, args) => call('/rest/v1/rpc/' + fn, { method: 'POST', body: args || {} });
 
-  async function signIn() {
-    if (!supported()) throw new Error('Open the app from the Netlify site (or http://localhost:8765) to connect OneDrive.');
-    if (!clientId()) throw new Error('Enter the Application (client) ID first (Settings > OneDrive sync).');
-    const verifier = randomStr(48), st = randomStr(16);
-    put(LS.pkce, { verifier, state: st, redirect: redirectUri(), view: (host && host.currentView && host.currentView()) || '' });
-    const q = new URLSearchParams({ client_id: clientId(), response_type: 'code', redirect_uri: redirectUri(), response_mode: 'query', scope: SCOPES, state: st, code_challenge: await challenge(verifier), code_challenge_method: 'S256', prompt: 'select_account' });
-    location.assign(AUTH + '/authorize?' + q.toString());
-  }
-  async function tokenRequest(params) {
-    const res = await fetch(AUTH + '/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(Object.assign({ client_id: clientId(), scope: SCOPES }, params)) });
-    const j = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(j.error_description ? j.error_description.split('\r\n')[0] : 'Sign-in failed (' + res.status + ')');
-    const t = { access: j.access_token, refresh: j.refresh_token || (get(LS.tok) || {}).refresh, exp: Date.now() + (Number(j.expires_in) || 3600) * 1000 - 60000 };
-    put(LS.tok, t); return t;
-  }
-  /** Back from Microsoft: swap the one-time code for tokens and tidy the address bar. */
-  async function handleRedirect() {
-    const p = new URLSearchParams(location.search); if (!p.has('code') && !p.has('error')) return false;
-    const saved = get(LS.pkce); put(LS.pkce, null);
-    history.replaceState(null, '', location.pathname);
-    if (p.has('error')) throw new Error('Microsoft sign-in was cancelled or refused: ' + (p.get('error_description') || p.get('error')));
-    if (!saved || saved.state !== p.get('state')) throw new Error('Sign-in reply did not match this browser. Please try again.');
-    await tokenRequest({ grant_type: 'authorization_code', code: p.get('code'), redirect_uri: saved.redirect, code_verifier: saved.verifier });
-    const me = await api('/me'); put(LS.user, { name: me.displayName || '', email: me.mail || me.userPrincipalName || '' });
-    return saved.view || true;
+  // ---------- sign-in ----------
+  function keepTokens(j) {
+    put(LS.tok, { access: j.access_token, refresh: j.refresh_token, exp: Date.now() + (Number(j.expires_in) || 3600) * 1000 - 60000 });
+    if (j.user) put(LS.user, { id: j.user.id, email: j.user.email || '', name: (j.user.user_metadata && (j.user.user_metadata.name || j.user.user_metadata.full_name)) || j.user.email || '' });
   }
   async function accessToken() {
-    const t = get(LS.tok); if (!t || !t.refresh) throw new Error('Not signed in to Microsoft.');
+    const t = get(LS.tok); if (!t || !t.refresh) throw new Error('Not signed in.');
     if (t.access && t.exp > Date.now()) return t.access;
-    try { return (await tokenRequest({ grant_type: 'refresh_token', refresh_token: t.refresh })).access; }
-    catch (e) { put(LS.tok, null); throw new Error('Microsoft sign-in has expired — please sign in again.'); }
+    try { keepTokens(await call('/auth/v1/token?grant_type=refresh_token', { method: 'POST', auth: false, body: { refresh_token: t.refresh } })); return get(LS.tok).access; }
+    catch (e) { if (e.network) throw e; put(LS.tok, null); throw new Error('Your sign-in has expired — please sign in again.'); }
   }
-  async function api(path, opts) {
-    opts = opts || {};
-    const res = await fetch(/^https:/.test(path) ? path : GRAPH + path, Object.assign({}, opts, { headers: Object.assign({ Authorization: 'Bearer ' + await accessToken() }, opts.headers || {}) }));
-    if (opts.raw) return res;
-    if (!res.ok) { const j = await res.json().catch(() => ({})); const err = new Error((j.error && j.error.message) || ('OneDrive error ' + res.status)); err.status = res.status; throw err; }
-    return res.status === 204 ? null : res.json();
+  async function signIn(email, password) {
+    if (!configured()) throw new Error('Enter the Supabase Project URL and anon key first.');
+    if (!email || !password) throw new Error('Enter your email and password.');
+    let j;
+    try { j = await call('/auth/v1/token?grant_type=password', { method: 'POST', auth: false, body: { email: String(email).trim(), password } }); }
+    catch (e) { if (/invalid login|invalid_grant|credentials/i.test(e.message)) throw new Error('Wrong email or password.'); throw e; }
+    keepTokens(j); put(LS.sync, null); put(LS.house, null);
+    await afterSignIn();
+  }
+  /** Email a password-reset link (it opens this app; then you choose a new password in Settings). */
+  async function resetPassword(email) {
+    if (!email) throw new Error('Enter your email first.');
+    const back = /^https?:$/.test(location.protocol) ? location.origin + location.pathname : '';
+    await call('/auth/v1/recover' + (back ? '?redirect_to=' + encodeURIComponent(back) : ''), { method: 'POST', auth: false, body: { email: String(email).trim() } });
+  }
+  async function setPassword(pw) {
+    if (!pw || pw.length < 8) throw new Error('Use at least 8 characters.');
+    await call('/auth/v1/user', { method: 'PUT', body: { password: pw } });
+    put(LS.recovery, null);
+  }
+  const needsNewPassword = () => !!get(LS.recovery);
+  /** Back from a password-reset (or invite) email link: #access_token=…&refresh_token=…&type=recovery */
+  async function handleRedirect() {
+    if (!/access_token=/.test(location.hash)) return false;
+    const p = new URLSearchParams(location.hash.slice(1));
+    history.replaceState(null, '', location.pathname + location.search);
+    keepTokens({ access_token: p.get('access_token'), refresh_token: p.get('refresh_token'), expires_in: p.get('expires_in') });
+    try { const u = await call('/auth/v1/user'); keepTokens({ access_token: p.get('access_token'), refresh_token: p.get('refresh_token'), expires_in: p.get('expires_in'), user: u }); } catch (e) { /* keep going */ }
+    if (/recovery|invite/.test(p.get('type') || '')) put(LS.recovery, true);
+    return 'settings';
+  }
+  async function afterSignIn() {
+    const h = await rpc('ensure_household', { hname: 'Montalban Household' });
+    put(LS.house, h);
+    wire();
+    await sync();
+    loadMembers();
+  }
+  function signOut() {
+    const t = get(LS.tok);
+    if (t && t.access && configured()) fetch(config().url + '/auth/v1/logout', { method: 'POST', headers: { apikey: config().key, Authorization: 'Bearer ' + t.access } }).catch(() => {});
+    [LS.tok, LS.user, LS.sync, LS.house, LS.recovery].forEach(k => put(k, null)); members = null; clearInterval(pollTimer); pollTimer = null;
+    setStatus('off', 'Signed out — this device keeps its own copy');
   }
 
-  // ---------- where the household file lives ----------
-  const loc = () => get(LS.loc) || { own: true, label: 'My OneDrive › ' + FOLDER };
-  // /me/drive/root:/Home Manager/household.json   (+ ':/content' etc. for actions)
-  const fileUrl = suffix => { const l = loc(); const base = l.own ? `/me/drive/root:/${encodeURIComponent(FOLDER)}/${FILE}` : `/drives/${l.driveId}/items/${l.folderId}:/${FILE}`; return suffix ? base + ':' + suffix : base; };
-  /** Use a folder someone shared with you (paste its OneDrive share link). */
-  async function useSharedFolder(link) {
-    const enc = 'u!' + btoa(unescape(encodeURIComponent(link.trim()))).replace(/=+$/, '').replace(/\//g, '_').replace(/\+/g, '-');
-    const it = await api('/shares/' + enc + '/driveItem');
-    if (!it.folder) throw new Error('That link is not a folder. Share the "' + FOLDER + '" folder itself.');
-    const remote = it.remoteItem || it;
-    put(LS.loc, { own: false, driveId: (remote.parentReference || it.parentReference).driveId, folderId: remote.id || it.id, label: 'Shared folder › ' + it.name + (it.createdBy && it.createdBy.user ? ' (' + it.createdBy.user.displayName + ')' : '') });
-    put(LS.sync, null);
-  }
-  function useOwnFolder() { put(LS.loc, null); put(LS.sync, null); }
+  // ---------- members ----------
+  async function loadMembers() { try { members = await rpc('list_members'); } catch (e) { members = null; } notify(); return members; }
+  async function addMember(email, role) { const r = await rpc('add_member', { member_email: String(email || '').trim(), member_role: role || 'owner' }); await loadMembers(); return r; }
+  async function removeMember(email) { const r = await rpc('remove_member', { member_email: email }); await loadMembers(); return r; }
 
   // ---------- read / write ----------
+  const household = () => get(LS.house);
+  async function remoteInfo() { const r = await rpc('state_info', { h: household() }); return (r && r[0]) || null; }
   async function readRemote() {
-    let meta;
-    try { meta = await api(fileUrl()); } catch (e) { if (e.status === 404) return null; throw e; }
-    const res = await fetch(meta['@microsoft.graph.downloadUrl']);
-    if (!res.ok) throw new Error('Could not download the household file (' + res.status + ').');
-    return { data: await res.json(), eTag: meta.eTag, size: meta.size, modified: meta.lastModifiedDateTime, by: ((meta.lastModifiedBy || {}).user || {}).displayName || '' };
+    const r = await call('/rest/v1/household_state?select=data,version,updated_at&household_id=eq.' + encodeURIComponent(household()));
+    return (r && r[0]) || null;
   }
-  async function writeRemote(data, eTag) {
-    const body = JSON.stringify(data);
-    const headers = { 'Content-Type': 'application/json' }; if (eTag) headers['If-Match'] = eTag;
-    // uploads over 4 MB use an upload session (photos make the file large)
-    if (body.length > 3900000) return writeLarge(body, eTag);
-    const res = await api(fileUrl('/content'), { method: 'PUT', headers, body, raw: true });
-    if (res.status === 412) { const e = new Error('conflict'); e.conflict = true; throw e; }
-    if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error((j.error && j.error.message) || ('Save failed ' + res.status)); }
-    const meta = await res.json(); return { eTag: meta.eTag, size: meta.size };
+  async function writeRemote(data, expected) {
+    const v = await rpc('save_state', { h: household(), new_data: data, expected_version: expected == null ? null : expected });
+    if (v == null) { const e = new Error('conflict'); e.conflict = true; throw e; }
+    return v;
   }
-  async function writeLarge(body, eTag) {
-    const s = await api(fileUrl('/createUploadSession'), { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, eTag ? { 'If-Match': eTag } : {}), body: JSON.stringify({ item: { '@microsoft.graph.conflictBehavior': 'replace' } }), raw: true });
-    if (s.status === 412) { const e = new Error('conflict'); e.conflict = true; throw e; }
-    if (!s.ok) throw new Error('Could not start the upload (' + s.status + ').');
-    const { uploadUrl } = await s.json(), bytes = new TextEncoder().encode(body), chunk = 3276800; let meta = null;
-    for (let i = 0; i < bytes.length; i += chunk) {
-      const part = bytes.subarray(i, Math.min(i + chunk, bytes.length));
-      const r = await fetch(uploadUrl, { method: 'PUT', headers: { 'Content-Range': `bytes ${i}-${i + part.length - 1}/${bytes.length}` }, body: part });
-      if (!r.ok && r.status !== 202) throw new Error('Upload failed (' + r.status + ').');
-      if (r.status === 200 || r.status === 201) meta = await r.json();
-    }
-    return { eTag: meta && meta.eTag, size: bytes.length };
-  }
+  const clean = s => { const c = Object.assign({}, s); delete c._persisted; c._savedAt = new Date().toISOString(); c._savedBy = (get(LS.user) || {}).email || ''; return c; };
+  const kb = s => { const n = JSON.stringify(s).length; return n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; };
 
-  const clean = s => { const c = Object.assign({}, s); delete c._persisted; c._savedAt = new Date().toISOString(); c._savedBy = (get(LS.user) || {}).name || ''; return c; };
-  const mb = n => (n / 1048576).toFixed(n > 10485760 ? 0 : 1) + ' MB';
-
-  /** Bring this device and OneDrive in line. Called on start, after sign-in, on focus and every minute. */
+  /** Bring this device and Supabase in line. Called on start, after sign-in, on focus and every minute. */
   async function sync(opts) {
     opts = opts || {};
-    if (!host || !signedIn() || busy) return;
-    busy = true;
+    if (!host || !signedIn()) return;
+    if (busy) { again = true; return; }
+    busy = true; let retry = false;
     try {
-      setStatus('busy', 'Checking OneDrive…');
+      setStatus('busy', 'Checking Supabase…');
+      if (!household()) put(LS.house, await rpc('ensure_household', { hname: 'Montalban Household' }));
       const st = host.getState(), last = get(LS.sync) || {}, localChanged = (st._rev || 0) !== last.rev;
-      const remote = await readRemote();
-      if (!remote) { // nothing in OneDrive yet: upload this device's data
-        const w = await writeRemote(clean(st), null);
-        put(LS.sync, { eTag: w.eTag, rev: st._rev || 0 }); setStatus('ok', 'Saved to OneDrive (' + mb(w.size) + ')'); return;
+      const info = await remoteInfo();
+      if (!info) { // nothing saved yet: upload this device's data
+        const body = clean(st), v = await writeRemote(body, null);
+        put(LS.sync, { version: v, rev: st._rev || 0 }); setStatus('ok', 'Saved to Supabase (' + kb(body) + ')'); return;
       }
-      const remoteChanged = remote.eTag !== last.eTag;
+      const remoteChanged = info.version !== last.version;
       if (opts.force === 'push' || (!remoteChanged && localChanged)) {
-        const w = await writeRemote(clean(st), remote.eTag);
-        put(LS.sync, { eTag: w.eTag, rev: st._rev || 0 }); setStatus('ok', 'Saved to OneDrive (' + mb(w.size) + ')'); return;
+        const body = clean(st), v = await writeRemote(body, info.version);
+        put(LS.sync, { version: v, rev: st._rev || 0 }); setStatus('ok', 'Saved to Supabase (' + kb(body) + ')'); return;
       }
       if (opts.force === 'pull' || (remoteChanged && !localChanged)) {
-        host.setState(remote.data, 'Loaded from OneDrive' + (remote.by ? ' (saved by ' + remote.by + ')' : ''));
-        put(LS.sync, { eTag: remote.eTag, rev: (host.getState()._rev || 0) }); setStatus('ok', 'Up to date with OneDrive'); return;
+        const r = await readRemote(); if (!r) throw new Error('The saved copy could not be read.');
+        host.setState(r.data, 'Loaded the shared copy' + (info.updated_by_email ? ' (saved by ' + info.updated_by_email + ')' : ''));
+        put(LS.sync, { version: r.version, rev: (host.getState()._rev || 0) }); setStatus('ok', 'Up to date'); return;
       }
       if (remoteChanged && localChanged) { // both sides changed since the last sync
-        setStatus('conflict', 'OneDrive and this device both have changes');
-        host.conflict({ remoteBy: remote.by, remoteAt: remote.modified, remoteRev: remote.data._rev, localRev: st._rev });
+        setStatus('conflict', 'Supabase and this device both have changes');
+        host.conflict({ remoteBy: info.updated_by_email, remoteAt: info.updated_at, remoteRev: info.version, localRev: st._rev });
         return;
       }
-      setStatus('ok', 'Up to date with OneDrive');
+      setStatus('ok', 'Up to date');
     } catch (e) {
-      if (e.conflict) { busy = false; return sync(); }
-      setStatus(navigator.onLine === false ? 'offline' : 'error', navigator.onLine === false ? 'Offline — changes stay on this device until you are back online' : e.message);
-    } finally { busy = false; }
+      if (e.conflict && !opts.retried) retry = true;
+      else if (e.message === 'offline' || navigator.onLine === false) setStatus('offline', 'Offline — changes stay on this device until you are back online');
+      else setStatus('error', e.message);
+    } finally {
+      busy = false;
+      if (retry) sync({ retried: true });
+      else if (again) { again = false; sync(); }
+    }
   }
-  /** After each change on this device: save to OneDrive a few seconds later. */
+  /** After each change on this device: save a few seconds later. */
   function changed() {
     if (!host || !signedIn()) return;
-    clearTimeout(timer); setStatus('pending', 'Changes waiting to save to OneDrive…');
+    clearTimeout(timer); setStatus('pending', 'Changes waiting to save…');
     timer = setTimeout(() => sync(), 2500);
+  }
+  function wire() {
+    clearInterval(pollTimer); pollTimer = setInterval(() => { if (document.visibilityState === 'visible') sync(); }, 60000);
+    if (wired) return; wired = true;
+    window.addEventListener('focus', () => sync());
+    window.addEventListener('online', () => sync());
   }
 
   async function boot(h) {
     host = h;
     let view = false;
     try { view = await handleRedirect(); } catch (e) { setStatus('error', e.message); }
-    if (signedIn()) {
-      await sync();
-      clearInterval(pollTimer); pollTimer = setInterval(() => { if (document.visibilityState === 'visible') sync(); }, 60000);
-      window.addEventListener('focus', () => sync());
-      window.addEventListener('online', () => sync());
-    } else if (!clientId()) setStatus('off', 'OneDrive sync is not set up (Settings > OneDrive sync)');
-    else setStatus('off', supported() ? 'Not signed in to OneDrive' : 'OneDrive sync works from the Netlify site, not from a file');
+    if (signedIn() && configured()) { wire(); await sync(); loadMembers(); }
+    else setStatus('off', configured() ? 'Not signed in' : 'Shared data is not set up (Settings > Shared data)');
     return view;
-  }
-  function signOut() {
-    [LS.tok, LS.user, LS.sync].forEach(k => put(k, null)); clearInterval(pollTimer);
-    setStatus('off', 'Signed out of OneDrive — this device keeps its own copy');
   }
 
   root.MHM = root.MHM || {};
   root.MHM.Cloud = {
-    boot, sync, changed, signIn, signOut, useSharedFolder, useOwnFolder,
+    boot, sync, changed, signIn, signOut, resetPassword, setPassword, needsNewPassword,
     onStatus: f => { listeners.push(f); f(status); }, status: () => status,
-    signedIn, supported, user: () => get(LS.user), location: () => loc(), clientId, redirectUri,
-    setClientId: id => { try { localStorage.setItem(LS.client, String(id || '').trim()); } catch (e) { /* blocked */ } },
-    lastSync: () => get(LS.sync), FOLDER, FILE,
+    signedIn, supported, configured, config, setConfig, user: () => get(LS.user), household,
+    members: () => members, loadMembers, addMember, removeMember,
+    lastSync: () => get(LS.sync), NAME: 'Supabase',
   };
 })(typeof window !== 'undefined' ? window : globalThis);
