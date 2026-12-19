@@ -593,6 +593,17 @@
 
     // Time the driver is away on a driving job with a set start (e.g. the school run: drop-off 07:10, waits at school,
     // home with the children about 18:00). Nothing else is given to him then; those tasks go to a helper.
+    // Doctor's appointments with "Driver needed" (Health, 19 Dec 2026) are driving jobs too, from driveFrom to driveTo.
+    ((state.health && state.health.appointments) || []).filter(a => a.driverNeeded && a.status === 'planned' && a.date >= monday && a.date <= sunday
+      && !frozenDays.has(a.date) && toMin(a.driveFrom) != null && toMin(a.driveTo) > toMin(a.driveFrom)).forEach(a => {
+      const st = toMin(a.driveFrom), mins = toMin(a.driveTo) - st;
+      occs.push({
+        key: 'health:' + a.id, templateId: null, healthApptId: a.id, name: a.driveLabel || "Drive to doctor's appointment", categoryId: 'driver', date: a.date,
+        ws: st, we: st + mins, minutes: mins, assistMinutes: 0, difficulty: 'L', assistMode: 'none', driverMayAssist: false, driverOnly: true,
+        priority: 'essential', constraints: [], badge: '1×', handbookRef: '', notes: '', mainId: null, assistId: null, leadId: null,
+        fixedStart: st, start: null, end: null, flags: [], source: 'health', locked: true,
+      });
+    });
     const reserved = {}; days.forEach(d => { reserved[d] = {}; });
     const reserveFrom = list => list.forEach(o => {
       if (o.frozen || o.skipped || o.categoryId !== 'driver' || !o.driverOnly || o.fixedStart == null) return;

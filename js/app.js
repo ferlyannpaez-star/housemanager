@@ -240,6 +240,11 @@
       s.audit.unshift({ at: new Date().toISOString(), user: 'Owner', action: 'Applied owner requests', detail: 'Meals can have several dishes (appetizer, soup, main course, vegetable side, carbs); AM/PM snack slots removed; ' + add.length + ' carbs recipes added' });
       s.decisions = 18;
     }
+    // decisions 19 (19 Dec 2026): Health records, step 1 (spec §14): a profile for each family member, doctors, appointments
+    if (done < 19) {
+      MHM.Health.ensurePeople(s);
+      s.decisions = 19;
+    }
     return s;
   }
   let state = MHM.Seed.create();
@@ -365,6 +370,8 @@
     null,
     ['account', '⚠️', 'Accountability'], ['coaching', '📝', 'Coaching Log'],
     ['training', '🎓', 'Training'], ['handbook', '📘', 'Handbook'], ['reports', '📊', 'Reports'],
+    null,
+    ['health', '🩺', 'Health'], ['hpeople', '👪', 'Health — People'], ['hdoctors', '🏥', 'Doctors & clinics'], ['happts', '📋', 'Appointments'],
   ];
   function renderNav() {
     document.getElementById('nav').innerHTML = `<div class="brand">${esc(state.settings.householdName)}<small>Home Manager</small></div>${syncChip()}` +
@@ -466,6 +473,7 @@
       <button class="btn" data-act="exc-new">Mark absence</button>${noSchoolBtn(d)}<button class="btn" data-act="event-new" data-d="${d}">🎉 Event mode</button><button class="btn" data-act="oneoff-new" data-d="${d}">+ One-off task</button>
       <button class="btn" data-act="print-manager" data-d="${d}">🖨 Manager's list</button><button class="btn primary" data-act="print-day" data-d="${d}">🖨 Staff checklists</button></div>
       ${birthdaysOn(d).map(b => `<div class="alert info">${esc(bdayText(b))} — today!</div>`).join('')}
+      ${apptsOn(d).map(a => `<div class="alert info">${esc(apptShort(a))} — doctor's appointment today${a.driverNeeded ? ` (driver ${esc(a.driveFrom)}–${esc(a.driveTo)})` : ''}</div>`).join('')}
       ${r.notes[d].map(n => `<div class="alert warn">⚠ ${esc(n)}</div>`).join('')}
       <div class="grid g3">${whoCard}${loadCard}${comingCard}</div>
       <div style="height:16px"></div>${needsAttention(d)}
@@ -537,6 +545,7 @@
   function comingUp(d) {
     const end = U.addDays(d, 14), out = [];
     for (let x = d; x <= end; x = U.addDays(x, 1)) birthdaysOn(x).forEach(b => out.push({ date: x, html: `<b>${esc(bdayText(b))}</b> <span class="muted small">${b.who === 'family' ? 'family' : b.who}</span>` }));
+    for (let x = d; x <= end; x = U.addDays(x, 1)) apptsOn(x).forEach(a => out.push({ date: x, html: `${esc(apptShort(a))} <span class="muted small">doctor's appointment${a.driverNeeded ? ' · driver' : ''}</span>` }));
     const S = state.settings;
     const ps = E.periodStartOf(S, d), next = E.nextPeriodStart(S, ps);
     if (next <= end) {
@@ -1221,7 +1230,8 @@
       const r = getWeek(d), nh = (r.noHelper || []).includes(d), evs = r.events[d] || [];
       const ns = E.noSchoolOn(state, d), wkday = U.dow(d) >= 1 && U.dow(d) <= 5;
       const hol = (ns && wkday ? `<div class="ac hol" data-act="ns-new" data-id="${ns.id}" title="${esc((E.NO_SCHOOL[ns.reason] || E.NO_SCHOOL.other)[1] + (ns.note ? ': ' + ns.note : ''))} — click to edit">${noSchoolLabel(d)}</div>` : '')
-        + birthdaysOn(d).map(b => `<div class="ac bday">${esc(bdayText(b))}</div>`).join('');
+        + birthdaysOn(d).map(b => `<div class="ac bday">${esc(bdayText(b))}</div>`).join('')
+        + apptsOn(d).map(a => `<div class="ac med" data-act="nav" data-v="happts" title="Doctor's appointment — open Health › Appointments">${esc(apptShort(a))}</div>`).join('');
       const chips = staff.filter(s => E.isActive(s, d)).map(s => { const x = attShort(r.status[d][s.id]); return x ? `<div class="ac ${x[1]}" data-act="exc-new" data-id="${s.id}" data-d="${d}" title="${esc((s.nickname || s.fullName) + ': ' + r.status[d][s.id].label)}"><b>${esc((n => n.length <= 10 ? n : n.split(' ')[0])(s.nickname || s.fullName))}</b> ${esc(x[0])}</div>` : ''; }).join('');
       cells.push(`<div class="mc att${d >= ms && d <= me ? '' : ' out'}${d === today ? ' today' : ''}${nh ? ' nohelper' : ''}" data-act="exc-new" data-d="${d}" title="Click to record a day-off, absence or errand on ${fmtD(d)}">
         <div class="md">${+d.slice(8)}</div>${hol}${evs.filter(e => !(e.type === 'holiday' && hol)).map(e => `<div class="ac evt" data-act="event-new" data-id="${e.seriesId || e.id}" title="${esc(E.EVENT_TYPES[e.type].label)} — click to edit">${evIcon(e)} ${esc(e.title || E.EVENT_TYPES[e.type].label)}${e.startTime && e.date === d ? ' ' + e.startTime : ''}</div>`).join('')}${nh ? '<div class="ac bad">No helper</div>' : ''}${chips}</div>`);
@@ -1259,6 +1269,7 @@
       const r = getWeek(d), evs = r.events[d] || [], ns = E.noSchoolOn(state, d), wk = U.dow(d) >= 1 && U.dow(d) <= 5, items = [];
       if (ns && wk) items.push(`<div class="mi hol">${noSchoolLabel(d)}${ns.note && /holiday|non-working/.test(ns.note) ? ' <span class="cal-k">(' + esc((ns.note.match(/\((.*)\)$/) || ['', ''])[1]) + ')</span>' : ''}</div>`);
       birthdaysOn(d).forEach(b => items.push(`<div class="mi hol">${esc(bdayText(b))}</div>`));
+      apptsOn(d).forEach(a => items.push(`<div class="mi ev">${esc(apptShort(a))}</div>`));
       evs.filter(e => !(e.type === 'holiday' && ns)).forEach(e => items.push(`<div class="mi ev">${evIcon(e)} ${esc(e.title || E.EVENT_TYPES[e.type].label)}${e.startTime && e.date === d ? ' ' + e.startTime + (e.endTime ? '–' + e.endTime : '') : ''}${e.location === 'out' && e.place ? ' · ' + esc(e.place) : ''}</div>`));
       if ((r.noHelper || []).includes(d)) items.push('<div class="mi abs"><b>No helper available</b></div>');
       staff.filter(s => E.isActive(s, d)).forEach(s => { const x = attShort(r.status[d][s.id]); if (x) items.push(`<div class="mi ${x[1] === 'bad' ? 'abs' : 'rest'}">${esc(sName(s.id))}: ${esc(x[0])}</div>`); });
@@ -1279,6 +1290,342 @@
       <div class="small muted" style="margin-top:6px">Deductions and rest-day premium pay are computed in Payroll (Phase 3).</div></div></div>
       <div style="height:16px"></div>${restTracker()}`;
   }
+
+  // ---------- Health (spec §14, step 1 built 19 Dec 2026): PIN, People, Doctors & clinics, Appointments ----------
+  const H = MHM.Health;
+  const HEALTH_VIEWS = ['health', 'hpeople', 'hdoctors', 'happts'];
+  const HS = () => { H.ensurePeople(state); return state.health; };
+  const hPerson = id => HS().people.find(p => p.id === id);
+  const hName = id => { const p = hPerson(id); return p ? H.personInfo(state, p).name : '—'; };
+  const hDoctor = id => HS().doctors.find(d => d.id === id);
+  const hClinic = (did, cid) => { const d = hDoctor(did); return d && (d.clinics || []).find(c => c.id === cid); };
+  const hTime = t => t ? U.fmtMin(H.toMin(t)) : '';
+  const APPT_STATUS = { planned: 'Planned', done: 'Done', missed: 'Missed', cancelled: 'Cancelled', waiting: 'To schedule (after lab results)' };
+  const BLOOD = ['', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-', 'Unknown'];
+  const lines = s => String(s || '').split(/\n|,/).map(x => x.trim()).filter(Boolean);
+  /** Planned appointments on a date (for Calendar, Today and Coming up; no reason or doctor shown there). */
+  const apptsOn = d => ((state.health && state.health.appointments) || []).filter(a => a.status === 'planned' && a.date === d).sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
+  const apptShort = a => `🩺 ${hName(a.personId)}${a.time ? ' ' + hTime(a.time) : a.firstCome ? ' (first-come)' : ''}`;
+  /** Warnings for a planned appointment: outside the doctor's hours, driver at the school or not free. */
+  function apptWarnings(a) {
+    const out = [], c = hClinic(a.doctorId, a.clinicId);
+    if (c && a.date && H.clinicOpen(c, a.date, a.time || null) === false) out.push('Outside the doctor\'s hours at this clinic' + (H.hoursText(c) ? ' (' + H.hoursText(c) + ')' : ''));
+    if (a.driverNeeded && a.status === 'planned' && a.date) {
+      const o = getWeek(a.date).occurrences.find(x => x.key === 'health:' + a.id);
+      if (o && !o.mainId) out.push('No driver free ' + a.driveFrom + '–' + a.driveTo + (E.isSchoolDay(state, a.date) ? ' (school day: he is at the school 07:10–18:00)' : ''));
+    }
+    return out;
+  }
+
+  // PIN lock: asked each time the Health screens are opened (spec §14.3)
+  const PIN_FAIL = 'mhm.health.fail';
+  const failInfo = () => { try { return JSON.parse(localStorage.getItem(PIN_FAIL) || '{}'); } catch (e) { return {}; } };
+  const setFail = v => { try { localStorage.setItem(PIN_FAIL, JSON.stringify(v)); } catch (e) { /* blocked */ } };
+  function vHealthLock() {
+    const set = !!HS().settings.pinHash, f = failInfo(), wait = f.until && f.until > Date.now() ? Math.ceil((f.until - Date.now()) / 1000) : 0;
+    return `<div class="head"><h1>🩺 Health</h1><span class="sub">Medical records, doctors and appointments</span></div>
+      <div class="card" style="max-width:440px">${set ? `<h2>Enter the Health PIN</h2>
+        <form data-form="h-pin" class="form" style="grid-template-columns:1fr"><label class="field">PIN<input name="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="6" required autofocus${wait ? ' disabled' : ''}></label>
+        ${wait ? `<div class="alert warn">Too many wrong tries. Try again in ${wait} seconds.</div>` : f.n ? `<div class="small muted">${f.n} wrong ${f.n === 1 ? 'try' : 'tries'}. After 5 the screen waits 1 minute.</div>` : ''}
+        <div class="row"><button class="btn primary" type="submit"${wait ? ' disabled' : ''}>Open</button><button class="btn" type="button" data-act="h-pin-forgot">Forgot PIN</button></div></form>`
+      : `<h2>Set a Health PIN</h2><p class="small">Health records are private. Choose a 4–6 digit PIN; it will be asked each time the Health screens are opened, on every device. Helpers and the driver should not know it.</p>
+        <form data-form="h-pin-set" class="form" style="grid-template-columns:1fr 1fr"><label class="field">New PIN<input name="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="6" required></label>
+        <label class="field">Type it again<input name="pin2" type="password" inputmode="numeric" autocomplete="off" maxlength="6" required></label>
+        <div class="full"><button class="btn primary" type="submit">Set PIN and open</button></div></form>`}</div>`;
+  }
+  const healthView = fn => () => ui.hUnlocked ? fn() : vHealthLock();
+  const hTabs = () => `<div class="tabs">${[['health', 'Health today'], ['hpeople', 'People'], ['hdoctors', 'Doctors & clinics'], ['happts', 'Appointments']].map(([v, l]) => `<button class="${ui.view === v ? 'on' : ''}" data-act="nav" data-v="${v}">${l}</button>`).join('')}<span class="spacer"></span><button data-act="h-lock" title="Lock the Health screens">🔒 Lock</button></div>`;
+
+  function apptLine(a, opts) {
+    const d = hDoctor(a.doctorId), c = hClinic(a.doctorId, a.clinicId), w = a.status === 'planned' ? apptWarnings(a) : [];
+    return `<div class="li"><span class="time">${a.date ? fmtDS(a.date) : '—'}${a.time ? '<br>' + hTime(a.time) : a.firstCome ? '<br><span class="small">first-come</span>' : ''}</span>
+      <span class="grow"><b>${esc(hName(a.personId))}</b> · ${esc(d ? d.name : 'No doctor')}${d && d.specialization ? ' <span class="muted small">' + esc(d.specialization) + '</span>' : ''}
+        ${c ? `<div class="small muted">${esc(c.place)}${c.room ? ', ' + esc(c.room) : ''}</div>` : ''}${a.reason ? `<div class="small">${esc(a.reason)}</div>` : ''}
+        ${a.bring ? `<div class="small muted">Bring: ${esc(a.bring)}</div>` : ''}${a.visitNotes && opts && opts.past ? `<div class="small">${esc(a.visitNotes)}</div>` : ''}
+        ${w.map(x => `<div><span class="chip warn">⚠ ${esc(x)}</span></div>`).join('')}</span>
+      <span class="row nowrap">${a.driverNeeded ? `<span class="chip info" title="Driver ${esc(a.driveFrom)}–${esc(a.driveTo)}">🚗 ${esc(a.driveFrom)}–${esc(a.driveTo)}</span>` : ''}${a.status !== 'planned' ? `<span class="chip">${esc(APPT_STATUS[a.status] || a.status)}</span>` : ''}
+        ${a.status === 'planned' ? `<button class="btn sm primary" data-act="h-done" data-id="${a.id}">Done…</button>` : ''}<button class="btn sm" data-act="h-appt" data-id="${a.id}">${a.status === 'waiting' ? 'Set date' : 'Edit'}</button></span></div>`;
+  }
+
+  function vHealth() {
+    const h = HS(), d = todayStr(), end = U.addDays(d, 7);
+    const soon = h.appointments.filter(a => a.status === 'planned' && a.date >= d && a.date <= end).sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
+    const late = h.appointments.filter(a => a.status === 'planned' && a.date < d);
+    const waiting = h.appointments.filter(a => a.status === 'waiting');
+    const people = h.people.filter(p => p.active !== false);
+    return `<div class="head"><h1>🩺 Health today</h1><span class="sub">${fmtDL(d)}</span><span class="spacer"></span>
+        <button class="btn" data-act="h-person">+ Person</button><button class="btn" data-act="h-doctor">+ Doctor</button><button class="btn primary" data-act="h-appt">+ Appointment</button></div>${hTabs()}
+      ${late.length ? `<div class="card" style="margin-bottom:16px"><h2>Past appointments not marked yet</h2><div class="list">${late.map(a => apptLine(a)).join('')}</div><div class="small muted">Mark each one done (and set the next visit), missed or moved.</div></div>` : ''}
+      <div class="grid g2"><div class="card"><h2>Appointments — next 7 days</h2><div class="list">${soon.map(a => apptLine(a)).join('') || '<div class="empty">No appointments in the next 7 days.</div>'}</div></div>
+        <div class="card"><h2>To schedule</h2><div class="list">${waiting.map(a => apptLine(a)).join('') || '<div class="empty">Nothing waiting. Appointments set "after lab results" show here until they get a date.</div>'}</div></div></div>
+      <div style="height:16px"></div><div class="card"><h2>Allergies</h2><div class="list">${people.filter(p => p.allergies).map(p => `<div class="li"><span class="grow"><b class="clickable" data-act="h-person" data-id="${p.id}">${esc(H.personInfo(state, p).name)}</b></span>${lines(p.allergies).map(x => `<span class="chip bad">${esc(x)}</span>`).join(' ')}</div>`).join('') || '<div class="empty">No allergies recorded.</div>'}</div></div>
+      <p class="small muted">Coming next: medicines and the dose calculator (step 2), readings and the doctor printout (step 3), records and scans (step 4).</p>`;
+  }
+
+  function vHPeople() {
+    const h = HS(), d = todayStr();
+    const rows = h.people.filter(p => ui.hShowInactive || p.active !== false).map(p => {
+      const i = H.personInfo(state, p), a = H.ageText(H.age(i.birthday, d)), m = H.latestMeasures(state, p.id);
+      return `<tr><td><b class="clickable" data-act="h-person" data-id="${p.id}">${esc(i.name)}</b>${p.active === false ? ' <span class="chip">inactive</span>' : ''}<div class="small muted">${i.household ? 'Household' : 'Health only'}${a ? ' · ' + a : ''}${p.sex ? ' · ' + esc(p.sex) : ''}${p.bloodType ? ' · ' + esc(p.bloodType) : ''}</div></td>
+        <td>${lines(p.allergies).map(x => `<span class="chip bad">${esc(x)}</span>`).join(' ') || '<span class="muted">—</span>'}</td>
+        <td class="small">${lines(p.conditions).map(esc).join('<br>') || '<span class="muted">—</span>'}</td>
+        <td class="small">${(p.doctorIds || []).map(id => hDoctor(id)).filter(Boolean).map(x => esc(x.name) + (x.specialization ? ' <span class="muted">(' + esc(x.specialization) + ')</span>' : '')).join('<br>') || '<span class="muted">—</span>'}</td>
+        <td class="small nowrap">${m.weight ? m.weight.kg + ' kg' : '—'}${m.height ? '<br>' + m.height.cm + ' cm' : ''}${m.weight || m.height ? `<div class="muted">${fmtD((m.weight || m.height).date)}</div>` : ''}</td></tr>`;
+    }).join('');
+    return `<div class="head"><h1>🩺 People</h1><span class="sub">Family members come from Settings › Family members; add others here as Health-only people</span><span class="spacer"></span>
+        <label class="small row"><input type="checkbox" data-change="h-inactive"${ui.hShowInactive ? ' checked' : ''}> Show inactive</label><button class="btn primary" data-act="h-person">+ Health-only person</button></div>${hTabs()}
+      <div class="card flush"><div class="scroll-x"><table class="t"><thead><tr><th>Person</th><th>Allergies</th><th>Ongoing conditions</th><th>Regular doctors</th><th>Weight / height</th></tr></thead><tbody>${rows || '<tr><td colspan="5" class="empty">No people yet.</td></tr>'}</tbody></table></div></div>`;
+  }
+  function personModal(id) {
+    const h = HS(), p = id ? hPerson(id) : null, i = p ? H.personInfo(state, p) : { name: '', birthday: '', household: false };
+    const ms = p ? h.measures.filter(m => m.personId === p.id).sort((a, b) => b.date.localeCompare(a.date)) : [];
+    modal(p ? esc(i.name) : 'Add a Health-only person', `<form data-form="h-person" class="form" id="h-person-form"><input type="hidden" name="id" value="${p ? p.id : ''}">
+      ${i.household ? `<div class="full small muted">Name and birthday come from Settings › Family members: <b>${esc(i.name)}</b>${i.birthday ? ', born ' + fmtD(i.birthday) : ''}.</div>`
+        : `<label class="field">Name<input name="name" required value="${esc(p ? p.name : '')}" placeholder="e.g., Lola Nena"></label><label class="field">Birthday<input type="date" name="birthday" value="${esc(p ? p.birthday || '' : '')}"></label>`}
+      <label class="field">Sex<select name="sex">${opt('', '—', p && p.sex)}${opt('Female', 'Female', p && p.sex)}${opt('Male', 'Male', p && p.sex)}</select></label>
+      <label class="field">Blood type<select name="bloodType">${BLOOD.map(b => opt(b, b || '—', p && p.bloodType)).join('')}</select></label>
+      <label class="field">Allergies (one per line)<textarea name="allergies" placeholder="e.g., Penicillin&#10;Shrimp">${esc(p ? p.allergies : '')}</textarea></label>
+      <label class="field">Ongoing conditions (one per line)<textarea name="conditions" placeholder="e.g., Asthma">${esc(p ? p.conditions : '')}</textarea></label>
+      <div class="field full">Regular doctors<div class="row" style="flex-wrap:wrap;gap:6px 14px">${h.doctors.map(dr => `<label class="small row"><input type="checkbox" name="doctorIds" value="${dr.id}"${p && (p.doctorIds || []).includes(dr.id) ? ' checked' : ''}> ${esc(dr.name)}${dr.specialization ? ' <span class="muted">(' + esc(dr.specialization) + ')</span>' : ''}</label>`).join('') || '<span class="small muted">No doctors yet (Doctors & clinics).</span>'}</div></div>
+      <label class="field">Emergency contact<input name="emergency" value="${esc(p ? p.emergency : '')}" placeholder="Name and number"></label>
+      ${i.household ? '' : `<label class="field">Status<select name="active">${opt('1', 'Active', p && p.active === false ? '0' : '1')}${opt('0', 'Inactive (kept, hidden from lists)', p && p.active === false ? '0' : '1')}</select></label>`}
+      <label class="field full">Notes<textarea name="notes">${esc(p ? p.notes : '')}</textarea></label></form>
+      ${p ? `<div class="section-title">Weight and height</div>
+      <form data-form="h-measure" class="form" style="grid-template-columns:repeat(5,minmax(0,1fr));align-items:end"><input type="hidden" name="personId" value="${p.id}">
+        <label class="field">Date<input type="date" name="date" value="${todayStr()}" required></label>
+        <label class="field">Weight<input name="w" inputmode="decimal" placeholder="e.g., 18.5"></label><label class="field">Unit<select name="wu">${opt('kg', 'kg')}${opt('lb', 'lb')}</select></label>
+        <label class="field">Height<input name="h" inputmode="decimal" placeholder="e.g., 110"></label><label class="field">Unit<select name="hu">${opt('cm', 'cm')}${opt('in', 'in')}</select></label>
+        <div class="full"><button class="btn" type="submit">Add measurement</button> <span class="small muted">Typed in either unit; kept in kg and cm.</span></div></form>
+      <table class="t" style="margin-top:8px"><thead><tr><th>Date</th><th>Weight</th><th>Height</th><th></th></tr></thead><tbody>${ms.map(m => `<tr><td>${fmtD(m.date)}</td><td>${m.weightKg ? m.weightKg + ' kg <span class="muted small">(' + H.kgToLb(m.weightKg) + ' lb)</span>' : '—'}</td><td>${m.heightCm ? m.heightCm + ' cm <span class="muted small">(' + H.cmToIn(m.heightCm) + ' in)</span>' : '—'}</td><td><button class="btn sm" data-act="h-measure-del" data-id="${m.id}" data-p="${p.id}">Remove</button></td></tr>`).join('') || '<tr><td colspan="4" class="empty">No measurements yet.</td></tr>'}</tbody></table>` : ''}`,
+      `${p && !i.household ? `<button class="btn" data-act="h-person-del" data-id="${p.id}">Delete</button><span class="spacer"></span>` : ''}<button class="btn" data-act="close">Cancel</button><button class="btn primary" type="submit" form="h-person-form">Save</button>`, true);
+  }
+
+  function vHDoctors() {
+    const h = HS();
+    const card = dr => {
+      const pts = h.people.filter(p => (p.doctorIds || []).includes(dr.id)).map(p => H.personInfo(state, p).name);
+      return `<div class="card"><div class="row"><h2 style="margin:0;flex:1">${esc(dr.name)}</h2><button class="btn sm" data-act="h-doctor" data-id="${dr.id}">Edit</button></div>
+        <div class="small">${esc([dr.specialization, dr.subSpecialty].filter(Boolean).join(' · ')) || '<span class="muted">No specialization</span>'}</div>
+        ${(dr.phones || []).length || dr.email ? `<div class="small" style="margin-top:4px">${(dr.phones || []).map(x => `📞 ${esc(x)}`).join(' · ')}${dr.email ? ' · ✉ ' + esc(dr.email) : ''}</div>` : ''}
+        ${pts.length ? `<div class="small muted" style="margin-top:4px">Patients: ${esc(pts.join(', '))}</div>` : ''}
+        <div class="list" style="margin-top:8px">${(dr.clinics || []).map(c => `<div class="li"><span class="grow"><b>${esc(c.place)}</b>${c.room ? ', ' + esc(c.room) : ''}
+            ${c.address ? `<div class="small muted">${esc(c.address)}${/^https:\/\//.test(c.mapLink || '') ? ` · <a href="${esc(c.mapLink)}" target="_blank" rel="noopener">map</a>` : ''}</div>` : ''}
+            <div class="small">${esc(H.hoursText(c)) || '<span class="muted">No clinic hours yet</span>'}</div>
+            ${(c.phones || []).length || c.secretary ? `<div class="small">${[c.secretary ? 'Secretary: ' + esc(c.secretary) : '', ...(c.phones || []).map(x => '📞 ' + esc(x))].filter(Boolean).join(' · ')}</div>` : ''}
+            ${c.booking ? `<div class="small muted">Booking: ${esc(c.booking)}</div>` : ''}${c.hmos ? `<div class="small muted">HMOs: ${esc(c.hmos)}</div>` : ''}</span>
+            <button class="btn sm" data-act="h-clinic" data-d="${dr.id}" data-id="${c.id}">Edit</button></div>`).join('') || '<div class="empty">No clinic yet.</div>'}</div>
+        <button class="btn sm" style="margin-top:8px" data-act="h-clinic" data-d="${dr.id}">+ Clinic</button></div>`;
+    };
+    const q = (ui.hDocQ || '').toLowerCase();
+    const list = h.doctors.filter(dr => !q || [dr.name, dr.specialization, dr.subSpecialty].join(' ').toLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name));
+    return `<div class="head"><h1>🩺 Doctors & clinics</h1><span class="spacer"></span><input class="inp" style="width:220px" placeholder="Search name or specialization" value="${esc(ui.hDocQ || '')}" data-change="h-docq">
+        <button class="btn primary" data-act="h-doctor">+ Doctor</button></div>${hTabs()}
+      <div class="grid g2">${list.map(card).join('') || '<div class="card empty">No doctors yet. Add each doctor once, then their clinics and clinic hours.</div>'}</div>`;
+  }
+  function doctorModal(id) {
+    const dr = id ? hDoctor(id) : null;
+    modal(dr ? 'Edit doctor' : 'Add doctor', `<form data-form="h-doctor" class="form" id="h-doctor-form"><input type="hidden" name="id" value="${dr ? dr.id : ''}">
+      <label class="field">Name<input name="name" required value="${esc(dr ? dr.name : '')}" placeholder="e.g., Dr. Ana Reyes"></label>
+      <label class="field">Specialization<input name="specialization" list="h-specs" value="${esc(dr ? dr.specialization : '')}" placeholder="e.g., Pediatrics"></label>
+      <datalist id="h-specs">${['Pediatrics', 'Internal Medicine', 'Family Medicine', 'Cardiology', 'Endocrinology', 'Pulmonology', 'Gastroenterology', 'Nephrology', 'Neurology', 'Obstetrics and Gynecology', 'Ophthalmology', 'ENT (Otorhinolaryngology)', 'Dermatology', 'Orthopedics', 'Surgery', 'Urology', 'Psychiatry', 'Rehabilitation Medicine', 'Allergy and Immunology', 'Dentistry'].map(x => `<option value="${x}">`).join('')}</datalist>
+      <label class="field">Sub-specialty<input name="subSpecialty" value="${esc(dr ? dr.subSpecialty || '' : '')}" placeholder="e.g., Pediatric Pulmonology"></label>
+      <label class="field">Phone numbers (one per line)<textarea name="phones">${esc(dr ? (dr.phones || []).join('\n') : '')}</textarea></label>
+      <label class="field">Email<input name="email" type="email" value="${esc(dr ? dr.email || '' : '')}"></label>
+      <label class="field full">Notes<textarea name="notes">${esc(dr ? dr.notes || '' : '')}</textarea></label></form>`,
+      `${dr ? `<button class="btn" data-act="h-doctor-del" data-id="${dr.id}">Delete</button><span class="spacer"></span>` : ''}<button class="btn" data-act="close">Cancel</button><button class="btn primary" type="submit" form="h-doctor-form">Save</button>`);
+  }
+  function clinicModal(did, cid) {
+    const dr = hDoctor(did), c = cid ? hClinic(did, cid) : null; if (!dr) return;
+    const hrsTxt = c ? (c.hours || []).map(h => H.hoursText({ hours: [h] })).join('\n') : '';
+    modal(`${c ? 'Edit' : 'Add'} clinic — ${esc(dr.name)}`, `<form data-form="h-clinic" class="form" id="h-clinic-form"><input type="hidden" name="did" value="${dr.id}"><input type="hidden" name="id" value="${c ? c.id : ''}">
+      <label class="field">Hospital or building<input name="place" required value="${esc(c ? c.place : '')}" placeholder="e.g., St. Luke's Medical Center"></label>
+      <label class="field">Room / clinic no.<input name="room" value="${esc(c ? c.room || '' : '')}" placeholder="e.g., MAB Room 812"></label>
+      <label class="field full">Address<input name="address" value="${esc(c ? c.address || '' : '')}"></label>
+      <label class="field">Map link (https://…)<input name="mapLink" value="${esc(c ? c.mapLink || '' : '')}"></label>
+      <label class="field">Secretary<input name="secretary" value="${esc(c ? c.secretary || '' : '')}"></label>
+      <label class="field">Clinic phone numbers (one per line)<textarea name="phones">${esc(c ? (c.phones || []).join('\n') : '')}</textarea></label>
+      <label class="field">Booking notes<textarea name="booking" placeholder="e.g., Text the secretary by 7 am to get a number">${esc(c ? c.booking || '' : '')}</textarea></label>
+      <label class="field full">Clinic hours (one line per schedule)<textarea name="hours" data-change="h-hours" placeholder="Mon Wed Fri 2-5pm first-come&#10;Sat 9:00-12:00 by appointment">${esc(hrsTxt)}</textarea>
+        <span class="small muted" id="h-hours-read">${c && (c.hours || []).length ? 'Read as: ' + esc(H.hoursText(c)) : 'Write the days and times, e.g. "Mon Wed Fri 2-5pm first-come". Notes like "by appointment" are kept.'}</span></label>
+      <label class="field full">HMOs accepted<input name="hmos" value="${esc(c ? c.hmos || '' : '')}" placeholder="e.g., Maxicare, Intellicare"></label></form>`,
+      `${c ? `<button class="btn" data-act="h-clinic-del" data-d="${dr.id}" data-id="${c.id}">Delete</button><span class="spacer"></span>` : ''}<button class="btn" data-act="close">Cancel</button><button class="btn primary" type="submit" form="h-clinic-form">Save</button>`);
+  }
+
+  function vHAppts() {
+    const h = HS(), d = todayStr(), tab = ui.hApptTab || 'upcoming', who = ui.hApptWho || '';
+    const mine = h.appointments.filter(a => !who || a.personId === who);
+    const key = a => (a.date || '9999') + (a.time || '99');
+    const list = tab === 'upcoming' ? mine.filter(a => a.status === 'planned').sort((a, b) => key(a).localeCompare(key(b)))
+      : tab === 'waiting' ? mine.filter(a => a.status === 'waiting')
+      : mine.filter(a => !['planned', 'waiting'].includes(a.status)).sort((a, b) => key(b).localeCompare(key(a)));
+    const n = s => mine.filter(a => s.includes(a.status)).length;
+    return `<div class="head"><h1>🩺 Appointments</h1><span class="spacer"></span>
+        <select class="inp" style="width:auto" data-change="h-appt-who">${opt('', 'Everyone', who)}${h.people.filter(p => p.active !== false).map(p => opt(p.id, H.personInfo(state, p).name, who)).join('')}</select>
+        <button class="btn primary" data-act="h-appt">+ Appointment</button></div>${hTabs()}
+      <div class="row" style="margin-bottom:10px">${[['upcoming', 'Upcoming', n(['planned'])], ['waiting', 'To schedule', n(['waiting'])], ['past', 'Done & past', n(['done', 'missed', 'cancelled'])]].map(([v, l, c]) => `<button class="btn sm${tab === v ? ' primary' : ''}" data-act="h-appt-tab" data-v="${v}">${l} (${c})</button>`).join('')}</div>
+      <div class="card"><div class="list">${list.map(a => apptLine(a, { past: tab === 'past' })).join('') || '<div class="empty">Nothing here.</div>'}</div></div>
+      <p class="small muted">Planned appointments show on the Calendar, on Today and in Coming up as "🩺 name and time" only. Ticking <b>Driver needed</b> reserves the driver for those hours, like the school run.</p>`;
+  }
+  function apptModal(id, preset) {
+    const h = HS(), a = id ? h.appointments.find(x => x.id === id) : Object.assign({ status: 'planned', date: todayStr() }, preset || {});
+    const people = h.people.filter(p => p.active !== false || p.id === a.personId);
+    const dc = a.doctorId ? a.doctorId + '|' + (a.clinicId || '') : '';
+    const choices = h.doctors.flatMap(dr => [...(dr.clinics || []).map(c => [dr.id + '|' + c.id, dr.name + ' — ' + c.place + (c.room ? ', ' + c.room : '')]), [dr.id + '|', dr.name + ' — no clinic listed']]);
+    const isWaiting = a.status === 'waiting';
+    modal(id ? 'Edit appointment' : 'New appointment', `<form data-form="h-appt" class="form" id="h-appt-form"><input type="hidden" name="id" value="${a.id || ''}">
+      <label class="field">Person<select name="personId" required>${opt('', '— choose —', a.personId)}${people.map(p => opt(p.id, H.personInfo(state, p).name, a.personId)).join('')}</select></label>
+      <label class="field">Doctor and clinic<select name="dc">${opt('', '— choose —', dc)}${choices.map(([v, l]) => opt(v, l, dc)).join('')}</select></label>
+      <label class="field">Date<input type="date" name="date" value="${esc(isWaiting ? '' : a.date || '')}"${isWaiting ? '' : ' required'}></label>
+      <label class="field">Time<input type="time" name="time" value="${esc(a.time || '')}"></label>
+      <label class="field full small row"><input type="checkbox" name="firstCome"${a.firstCome ? ' checked' : ''}> First-come (no set time)</label>
+      <label class="field full">Reason<input name="reason" value="${esc(a.reason || '')}" placeholder="e.g., Follow-up check-up, vaccine"></label>
+      <label class="field full">Bring<input name="bring" value="${esc(a.bring || '')}" placeholder="e.g., Latest lab results, readings notebook, HMO card"></label>
+      <label class="field">Status<select name="status">${Object.entries(APPT_STATUS).map(([k, l]) => opt(k, l, a.status)).join('')}</select></label>
+      <div class="field"><label class="small row"><input type="checkbox" name="driverNeeded"${a.driverNeeded ? ' checked' : ''}> Driver needed</label><span class="small muted">Blocks the driver's time on the schedule</span></div>
+      <label class="field">Driver leaves<input type="time" name="driveFrom" value="${esc(a.driveFrom || '')}"></label><label class="field">Driver back<input type="time" name="driveTo" value="${esc(a.driveTo || '')}"></label>
+      <div class="full small muted">Left empty, the driver leaves 1 hour before the appointment and is back 2 hours after it starts. On school days he is at the school 07:10–18:00.</div>
+      <label class="field full">Notes<textarea name="notes">${esc(a.notes || '')}</textarea></label></form>`,
+      `${id ? `<button class="btn" data-act="h-appt-del" data-id="${id}">Delete</button><span class="spacer"></span>` : ''}<button class="btn" data-act="close">Cancel</button><button class="btn primary" type="submit" form="h-appt-form">Save</button>`, true);
+  }
+  function doneModal(id) {
+    const a = HS().appointments.find(x => x.id === id); if (!a) return;
+    const dr = hDoctor(a.doctorId);
+    modal('Appointment done', `<p><b>${esc(hName(a.personId))}</b> · ${esc(dr ? dr.name : '')} · ${fmtD(a.date)}</p>
+      <form data-form="h-done" class="form" id="h-done-form"><input type="hidden" name="id" value="${a.id}">
+      <label class="field full">What happened (optional, short)<textarea name="visitNotes" placeholder="e.g., Cough better; continue the inhaler; lab test before next visit">${esc(a.visitNotes || '')}</textarea></label>
+      <div class="field full">Next visit
+        <label class="small row"><input type="radio" name="next" value="days" checked> In <input class="inp" name="nDays" type="number" min="1" value="${a.repeatDays || 7}" style="width:80px"> days</label>
+        <label class="small row"><input type="radio" name="next" value="months"> Every <input class="inp" name="nMonths" type="number" min="1" value="${a.repeatMonths || 3}" style="width:80px"> months (maintenance check-up)</label>
+        <label class="small row"><input type="radio" name="next" value="labs"> After lab results (set the date later)</label>
+        <label class="small row"><input type="radio" name="next" value="none"> No next visit</label></div>
+      <div class="full small muted">The next visit is planned at the same clinic and time. If the doctor isn't there that day, the nearest clinic day is used.</div></form>`,
+      `<button class="btn" data-act="close">Cancel</button><button class="btn" data-act="h-missed" data-id="${a.id}">Mark missed</button><button class="btn primary" type="submit" form="h-done-form">Save</button>`);
+  }
+  const driveLabel = a => 'Drive to doctor — ' + hName(a.personId);
+  function fillDrive(a) {
+    if (!a.driverNeeded) return;
+    const def = H.defaultDrive(a.time);
+    if (!a.driveFrom) a.driveFrom = def.from || '08:00';
+    if (!a.driveTo) a.driveTo = def.to || '12:00';
+    a.driveLabel = driveLabel(a);
+  }
+
+  const HACT = {
+    'h-lock': () => { ui.hUnlocked = false; render(); },
+    'h-pin-forgot': async () => {
+      const C = MHM.Cloud;
+      if (C && C.signedIn() && C.user() && C.user().email) {
+        modal('Reset the Health PIN', `<p class="small">Enter the password of <b>${esc(C.user().email)}</b> (the shared-data sign-in) to clear the Health PIN. You then choose a new one.</p>
+          <form data-form="h-pin-reset" class="form" id="h-pin-reset-form" style="grid-template-columns:1fr"><label class="field">Password<input name="pw" type="password" required autocomplete="current-password"></label></form>`,
+          `<button class="btn" data-act="close">Cancel</button><button class="btn primary" type="submit" form="h-pin-reset-form">Reset PIN</button>`);
+      } else {
+        modal('Reset the Health PIN', `<p class="small">This device is not signed in to shared data, so the PIN is reset by typing <b>RESET</b>. The reset is written in the change history (Reports › Audit).</p>
+          <form data-form="h-pin-reset" class="form" id="h-pin-reset-form" style="grid-template-columns:1fr"><label class="field">Type RESET<input name="word" required autocomplete="off"></label></form>`,
+          `<button class="btn" data-act="close">Cancel</button><button class="btn primary" type="submit" form="h-pin-reset-form">Reset PIN</button>`);
+      }
+    },
+    'h-person': ds => personModal(ds.id),
+    'h-person-del': ds => { const p = hPerson(ds.id); if (!p || !confirm('Delete ' + H.personInfo(state, p).name + ' and their weight and height entries? Appointments are kept. To keep the record but hide it, set Status to Inactive instead.')) return;
+      const h = HS(); h.people = h.people.filter(x => x.id !== p.id); h.measures = h.measures.filter(m => m.personId !== p.id); closeModal(); commit('Deleted a Health person', H.personInfo(state, p).name); },
+    'h-measure-del': ds => { const h = HS(); h.measures = h.measures.filter(m => m.id !== ds.id); commit('Removed a measurement', hName(ds.p)); personModal(ds.p); },
+    'h-doctor': ds => doctorModal(ds.id),
+    'h-doctor-del': ds => { const dr = hDoctor(ds.id), h = HS(); if (!dr) return;
+      const used = h.appointments.filter(a => a.doctorId === dr.id).length;
+      if (!confirm('Delete ' + dr.name + ' and their clinics?' + (used ? '\n\n' + used + ' appointment(s) with this doctor are kept but will show "No doctor".' : ''))) return;
+      h.doctors = h.doctors.filter(x => x.id !== dr.id); h.people.forEach(p => { p.doctorIds = (p.doctorIds || []).filter(x => x !== dr.id); }); closeModal(); commit('Deleted a doctor', dr.name); },
+    'h-clinic': ds => clinicModal(ds.d, ds.id),
+    'h-clinic-del': ds => { const dr = hDoctor(ds.d); if (!dr || !confirm('Delete this clinic?')) return; dr.clinics = (dr.clinics || []).filter(c => c.id !== ds.id); closeModal(); commit('Deleted a clinic', dr.name); },
+    'h-appt': ds => apptModal(ds.id),
+    'h-appt-tab': ds => { ui.hApptTab = ds.v; render(); },
+    'h-appt-del': ds => { const h = HS(); if (!confirm('Delete this appointment?')) return; h.appointments = h.appointments.filter(a => a.id !== ds.id); closeModal(); commit('Deleted an appointment'); },
+    'h-done': ds => doneModal(ds.id),
+    'h-missed': ds => { const a = HS().appointments.find(x => x.id === ds.id); if (!a) return; a.status = 'missed'; closeModal(); commit('Marked an appointment missed', hName(a.personId)); toast('Marked missed. Use + Appointment to book a new date.'); },
+  };
+  const HFORMS = {
+    'h-pin-set': async fd => {
+      const p1 = String(fd.get('pin') || ''), p2 = String(fd.get('pin2') || '');
+      if (p1 !== p2) { toast('The two PINs are different.'); return; }
+      try { Object.assign(HS().settings, await H.makePin(p1)); } catch (e) { toast(e.message); return; }
+      ui.hUnlocked = true; setFail({}); commit('Set the Health PIN');
+    },
+    'h-pin': async fd => {
+      const f = failInfo(); if (f.until && f.until > Date.now()) return;
+      if (await H.checkPin(HS().settings, String(fd.get('pin') || ''))) { setFail({}); ui.hUnlocked = true; render(); return; }
+      const n = (f.n || 0) + 1; setFail(n >= 5 ? { n: 0, until: Date.now() + 60000 } : { n });
+      toast('Wrong PIN.'); render(); if (n >= 5) setTimeout(() => { if (!ui.hUnlocked && HEALTH_VIEWS.includes(ui.view)) render(); }, 61000);
+    },
+    'h-pin-reset': async fd => {
+      const C = MHM.Cloud;
+      if (fd.has('pw')) { try { await C.signIn(C.user().email, String(fd.get('pw'))); } catch (e) { toast(e.message); return; } }
+      else if (String(fd.get('word') || '').trim().toUpperCase() !== 'RESET') { toast('Type RESET to reset the PIN.'); return; }
+      Object.assign(HS().settings, { pinHash: '', pinSalt: '', pinIter: 0 }); setFail({}); ui.hUnlocked = false; closeModal(); commit('Reset the Health PIN'); toast('PIN cleared. Choose a new one.');
+    },
+    'h-person': fd => {
+      const h = HS(), id = fd.get('id'); let p = id ? hPerson(id) : null;
+      if (!p) { p = { id: uid('hp_'), memberId: '', name: '', birthday: '', doctorIds: [], active: true }; h.people.push(p); }
+      if (!p.memberId) { p.name = String(fd.get('name') || '').trim(); p.birthday = fd.get('birthday') || ''; p.active = fd.get('active') !== '0'; }
+      Object.assign(p, { sex: fd.get('sex') || '', bloodType: fd.get('bloodType') || '', allergies: String(fd.get('allergies') || '').trim(), conditions: String(fd.get('conditions') || '').trim(), doctorIds: fd.getAll('doctorIds'), emergency: String(fd.get('emergency') || '').trim(), notes: String(fd.get('notes') || '').trim() });
+      closeModal(); commit(id ? 'Edited a Health profile' : 'Added a Health-only person', H.personInfo(state, p).name);
+    },
+    'h-measure': fd => {
+      const kg = fd.get('w') ? H.toKg(fd.get('w'), fd.get('wu')) : null, cm = fd.get('h') ? H.toCm(fd.get('h'), fd.get('hu')) : null;
+      if (!kg && !cm) { toast('Type a weight or a height (numbers only).'); return; }
+      const pid = fd.get('personId'); HS().measures.push({ id: uid('hm_'), personId: pid, date: fd.get('date'), weightKg: kg, heightCm: cm });
+      commit('Added a measurement', hName(pid)); personModal(pid);
+    },
+    'h-doctor': fd => {
+      const h = HS(), id = fd.get('id'); let dr = id ? hDoctor(id) : null;
+      if (!dr) { dr = { id: uid('hd_'), clinics: [] }; h.doctors.push(dr); }
+      Object.assign(dr, { name: String(fd.get('name')).trim(), specialization: String(fd.get('specialization') || '').trim(), subSpecialty: String(fd.get('subSpecialty') || '').trim(), phones: lines(fd.get('phones')), email: String(fd.get('email') || '').trim(), notes: String(fd.get('notes') || '').trim() });
+      closeModal(); commit(id ? 'Edited a doctor' : 'Added a doctor', dr.name); if (!id) toast('Saved. Add the clinic and its hours with "+ Clinic".');
+    },
+    'h-clinic': fd => {
+      const dr = hDoctor(fd.get('did')); if (!dr) return; dr.clinics = dr.clinics || [];
+      const hrs = H.parseHours(fd.get('hours'));
+      if (String(fd.get('hours') || '').trim() && !hrs.length) { toast('Clinic hours not understood: write days and times, e.g. "Mon Wed Fri 2-5pm".'); return; }
+      let c = fd.get('id') ? dr.clinics.find(x => x.id === fd.get('id')) : null;
+      if (!c) { c = { id: uid('hc_') }; dr.clinics.push(c); }
+      const map = String(fd.get('mapLink') || '').trim();
+      Object.assign(c, { place: String(fd.get('place')).trim(), room: String(fd.get('room') || '').trim(), address: String(fd.get('address') || '').trim(), mapLink: /^https:\/\//.test(map) ? map : '', secretary: String(fd.get('secretary') || '').trim(), phones: lines(fd.get('phones')), booking: String(fd.get('booking') || '').trim(), hours: hrs, hmos: String(fd.get('hmos') || '').trim() });
+      closeModal(); commit('Saved a clinic', dr.name);
+    },
+    'h-appt': fd => {
+      const h = HS(), id = fd.get('id'); let a = id ? h.appointments.find(x => x.id === id) : null;
+      const [doctorId, clinicId] = String(fd.get('dc') || '|').split('|');
+      const status = fd.get('status') || 'planned', date = fd.get('date') || '';
+      if (status !== 'waiting' && !date) { toast('Choose a date (or set Status to "To schedule").'); return; }
+      if (!a) { a = { id: uid('ha_') }; h.appointments.push(a); }
+      const was = { time: a.time, driveFrom: a.driveFrom, driveTo: a.driveTo };
+      Object.assign(a, { personId: fd.get('personId'), doctorId: doctorId || '', clinicId: clinicId || '', date: status === 'waiting' ? date : date, time: fd.get('time') || '', firstCome: !!fd.get('firstCome'),
+        reason: String(fd.get('reason') || '').trim(), bring: String(fd.get('bring') || '').trim(), status, driverNeeded: !!fd.get('driverNeeded'),
+        driveFrom: fd.get('driveFrom') || '', driveTo: fd.get('driveTo') || '', notes: String(fd.get('notes') || '').trim() });
+      // the time changed and the driver times were the automatic ones: work them out again
+      const def = H.defaultDrive(was.time); if (a.time !== was.time && was.driveFrom === def.from && was.driveTo === def.to && a.driveFrom === was.driveFrom && a.driveTo === was.driveTo) { a.driveFrom = ''; a.driveTo = ''; }
+      fillDrive(a);
+      closeModal(); commit(id ? 'Edited an appointment' : 'Added an appointment', hName(a.personId) + (a.date ? ', ' + a.date : ''));
+      const w = a.status === 'planned' ? apptWarnings(a) : []; if (w.length) toast('Saved. ⚠ ' + w[0]);
+    },
+    'h-done': fd => {
+      const h = HS(), a = h.appointments.find(x => x.id === fd.get('id')); if (!a) return;
+      a.status = 'done'; a.visitNotes = String(fd.get('visitNotes') || '').trim();
+      const kind = fd.get('next'), n = kind === 'months' ? fd.get('nMonths') : fd.get('nDays');
+      const c = hClinic(a.doctorId, a.clinicId), nv = H.nextVisit(a.date, kind, n, c);
+      let msg = 'Marked done.';
+      if (nv.date || nv.waiting) {
+        const b = { id: uid('ha_'), personId: a.personId, doctorId: a.doctorId, clinicId: a.clinicId, date: nv.date || '', time: a.time, firstCome: a.firstCome, reason: kind === 'labs' ? 'Follow-up with lab results' : 'Follow-up', bring: kind === 'labs' ? 'Lab results' : '', status: nv.waiting ? 'waiting' : 'planned', driverNeeded: a.driverNeeded, notes: '', from: a.id };
+        if (kind === 'months') b.repeatMonths = Math.max(1, +n || 1); if (kind === 'days') b.repeatDays = Math.max(1, +n || 1);
+        fillDrive(b); h.appointments.push(b);
+        msg = nv.waiting ? 'Done. The follow-up is in "To schedule" until the lab results are in.' : 'Done. Next visit planned for ' + fmtDL(b.date) + (nv.adjusted ? ' (moved from ' + fmtDS(nv.wanted) + ': the doctor isn\'t at that clinic then)' : '') + '.';
+      }
+      closeModal(); commit('Appointment done', hName(a.personId)); toast(msg);
+    },
+  };
+  const HCHANGE = {
+    'h-inactive': el => { ui.hShowInactive = el.checked; render(); },
+    'h-docq': el => { ui.hDocQ = el.value; render(); },
+    'h-appt-who': el => { ui.hApptWho = el.value; render(); },
+    'h-hours': el => { const r = H.parseHours(el.value), out = document.getElementById('h-hours-read'); if (out) out.textContent = r.length ? 'Read as: ' + H.hoursText({ hours: r }) : 'Not understood yet: write days and times, e.g. "Mon Wed Fri 2-5pm".'; },
+  };
 
   // ---------- Settings ----------
   function vSettings() {
@@ -3130,7 +3477,7 @@
 
   // ---------- actions ----------
   const ACT = {
-    nav: ds => { ui.view = ds.v; if (['day', 'week'].includes(ds.v) && !ui.date) ui.date = todayStr(); render(); window.scrollTo(0, 0); },
+    nav: ds => { if (!HEALTH_VIEWS.includes(ds.v)) ui.hUnlocked = false; ui.view = ds.v; if (['day', 'week'].includes(ds.v) && !ui.date) ui.date = todayStr(); render(); window.scrollTo(0, 0); },
     close: () => closeModal(),
     'modal-bg': (ds, el, e) => { if (e.target === el) closeModal(); },
     'goto-day': ds => { ui.date = ds.d; ui.view = 'day'; closeModal(); render(); window.scrollTo(0, 0); },
@@ -4146,6 +4493,9 @@
   document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 
   const VIEWS = { today: vToday, day: vDay, week: vWeek, leads: vLeads, tasks: vTasks, staff: vStaff, attendance: vAttendance, settings: vSettings, meals: vMeals, month: vMonth, payroll: vPayroll, contrib: vContrib, planner: () => `<div class="head"><h1>Event planner</h1><span class="sub">Family occasions — once or every year</span></div>${eventsView()}`, account: vAccount, coaching: vCoaching, training: vTraining, handbook: vHandbook, reports: vReports };
+  // Health screens (spec §14): each one behind the Health PIN
+  Object.assign(VIEWS, { health: healthView(vHealth), hpeople: healthView(vHPeople), hdoctors: healthView(vHDoctors), happts: healthView(vHAppts) });
+  Object.assign(ACT, HACT); Object.assign(FORMS, HFORMS); Object.assign(CHANGE, HCHANGE);
   /** The household's own forms in formats/ become the templates' original files (works when opened through serve.ps1). */
   const FORMAT_FILES = { biodata: 'formats/biodata.docx', provisional: 'formats/contract Kasambahay provisional 2026.docx', regular: 'formats/contract Kasambahay 2026.docx' };
   async function attachFormats() {

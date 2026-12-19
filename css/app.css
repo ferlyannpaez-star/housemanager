@@ -233,6 +233,7 @@ table.meal-rows td { padding: 4px; } table.meal-rows select, table.meal-rows inp
 table.groc tr.aisle td { background: #eef3ef; font-weight: 700; font-size: 13.5px; }
 table.groc tr:has(input:checked) td { color: var(--ink-3); text-decoration: line-through; }
 .ac.bday { background: #fbe9f3; color: #9b2c6b; font-weight: 600; }
+.ac.med { background: #e6f2f4; color: #1f6170; font-weight: 600; cursor: pointer; }
 .ac.hol { background: #fdf0e1; color: #9a4f0c; font-weight: 600; cursor: pointer; }
 .ac.info { background: var(--info-bg); color: #2c5d8f; } .ac.warn { background: var(--warn-bg); color: #8a5d00; } .ac.bad { background: var(--bad-bg); color: var(--bad); }
 
