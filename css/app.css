@@ -291,3 +291,9 @@ table.year .ym { display: inline-block; min-width: 22px; padding: 1px 4px; borde
 
 /* print */
 .ac.evt { background: #efe9fb; color: #5a3d99; cursor: pointer; }
+/* Health step 2: medicines (19 Dec 2026) */
+.li.late .grow b, .li.late .time { color: var(--bad); }
+.bad-t { color: var(--bad); font-weight: 600; }
+.calc-bottle { font-size: 22px; font-weight: 700; margin-bottom: 10px; }
+.calc-bottle span { display: block; font-size: 14px; font-weight: 400; color: var(--muted, #666); }
+.calc-res { font-size: 30px; margin: 6px 0; }

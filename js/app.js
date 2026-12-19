@@ -371,7 +371,7 @@
     ['account', '⚠️', 'Accountability'], ['coaching', '📝', 'Coaching Log'],
     ['training', '🎓', 'Training'], ['handbook', '📘', 'Handbook'], ['reports', '📊', 'Reports'],
     null,
-    ['health', '🩺', 'Health'], ['hpeople', '👪', 'Health — People'], ['hdoctors', '🏥', 'Doctors & clinics'], ['happts', '📋', 'Appointments'],
+    ['health', '🩺', 'Health'], ['hcheck', '💊', 'Medicine checklist'], ['hpeople', '👪', 'Health — People'], ['hdoctors', '🏥', 'Doctors & clinics'], ['happts', '📋', 'Appointments'], ['hmeds', '💉', 'Medicines'], ['hdose', '🧮', 'Dose calculator'],
   ];
   function renderNav() {
     document.getElementById('nav').innerHTML = `<div class="brand">${esc(state.settings.householdName)}<small>Home Manager</small></div>${syncChip()}` +
@@ -474,6 +474,8 @@
       <button class="btn" data-act="print-manager" data-d="${d}">🖨 Manager's list</button><button class="btn primary" data-act="print-day" data-d="${d}">🖨 Staff checklists</button></div>
       ${birthdaysOn(d).map(b => `<div class="alert info">${esc(bdayText(b))} — today!</div>`).join('')}
       ${apptsOn(d).map(a => `<div class="alert info">${esc(apptShort(a))} — doctor's appointment today${a.driverNeeded ? ` (driver ${esc(a.driveFrom)}–${esc(a.driveTo)})` : ''}</div>`).join('')}
+      ${(() => { if (d !== todayStr() || !state.health) return ''; const rows = H.doseRows(state.health, d), now = H.nowStr(), late = rows.filter(r => !r.rec && r.due < now).length;
+        return rows.length ? `<div class="alert ${late ? 'warn' : 'info'} clickable" data-act="nav" data-v="hcheck">💊 Medicines today: ${rows.filter(r => r.rec).length} of ${rows.length} doses done${late ? ', <b>' + late + ' late</b>' : ''} — open the Medicine checklist</div>` : ''; })()}
       ${r.notes[d].map(n => `<div class="alert warn">⚠ ${esc(n)}</div>`).join('')}
       <div class="grid g3">${whoCard}${loadCard}${comingCard}</div>
       <div style="height:16px"></div>${needsAttention(d)}
@@ -1293,7 +1295,7 @@
 
   // ---------- Health (spec §14, step 1 built 19 Dec 2026): PIN, People, Doctors & clinics, Appointments ----------
   const H = MHM.Health;
-  const HEALTH_VIEWS = ['health', 'hpeople', 'hdoctors', 'happts'];
+  const HEALTH_VIEWS = ['health', 'hpeople', 'hdoctors', 'happts', 'hmeds', 'hdose'];
   const HS = () => { H.ensurePeople(state); return state.health; };
   const hPerson = id => HS().people.find(p => p.id === id);
   const hName = id => { const p = hPerson(id); return p ? H.personInfo(state, p).name : '—'; };
@@ -1334,7 +1336,7 @@
         <div class="full"><button class="btn primary" type="submit">Set PIN and open</button></div></form>`}</div>`;
   }
   const healthView = fn => () => ui.hUnlocked ? fn() : vHealthLock();
-  const hTabs = () => `<div class="tabs">${[['health', 'Health today'], ['hpeople', 'People'], ['hdoctors', 'Doctors & clinics'], ['happts', 'Appointments']].map(([v, l]) => `<button class="${ui.view === v ? 'on' : ''}" data-act="nav" data-v="${v}">${l}</button>`).join('')}<span class="spacer"></span><button data-act="h-lock" title="Lock the Health screens">🔒 Lock</button></div>`;
+  const hTabs = () => `<div class="tabs">${[['health', 'Health today'], ['hpeople', 'People'], ['hdoctors', 'Doctors & clinics'], ['happts', 'Appointments'], ['hmeds', 'Medicines'], ['hdose', 'Dose calculator']].map(([v, l]) => `<button class="${ui.view === v ? 'on' : ''}" data-act="nav" data-v="${v}">${l}</button>`).join('')}<span class="spacer"></span><button data-act="h-lock" title="Lock the Health screens">🔒 Lock</button></div>`;
 
   function apptLine(a, opts) {
     const d = hDoctor(a.doctorId), c = hClinic(a.doctorId, a.clinicId), w = a.status === 'planned' ? apptWarnings(a) : [];
@@ -1353,13 +1355,19 @@
     const late = h.appointments.filter(a => a.status === 'planned' && a.date < d);
     const waiting = h.appointments.filter(a => a.status === 'waiting');
     const people = h.people.filter(p => p.active !== false);
+    const refills = h.meds.filter(m => hPerson(m.personId) && H.medActiveOn(m, d) && (H.stockInfo(m, d) || {}).refill);
+    const same = people.flatMap(p => H.sameIngredient(h.meds, p.id, d).map(g => ({ p, g })));
     return `<div class="head"><h1>🩺 Health today</h1><span class="sub">${fmtDL(d)}</span><span class="spacer"></span>
         <button class="btn" data-act="h-person">+ Person</button><button class="btn" data-act="h-doctor">+ Doctor</button><button class="btn primary" data-act="h-appt">+ Appointment</button></div>${hTabs()}
       ${late.length ? `<div class="card" style="margin-bottom:16px"><h2>Past appointments not marked yet</h2><div class="list">${late.map(a => apptLine(a)).join('')}</div><div class="small muted">Mark each one done (and set the next visit), missed or moved.</div></div>` : ''}
       <div class="grid g2"><div class="card"><h2>Appointments — next 7 days</h2><div class="list">${soon.map(a => apptLine(a)).join('') || '<div class="empty">No appointments in the next 7 days.</div>'}</div></div>
         <div class="card"><h2>To schedule</h2><div class="list">${waiting.map(a => apptLine(a)).join('') || '<div class="empty">Nothing waiting. Appointments set "after lab results" show here until they get a date.</div>'}</div></div></div>
+      <div style="height:16px"></div><div class="grid g2"><div class="card"><h2>Medicines today</h2>${medChecklist(d, true)}</div>
+        <div class="card"><h2>Refills and warnings</h2><div class="list">${refills.map(m => { const st = H.stockInfo(m, d); return `<div class="li"><span class="grow"><b>${esc(hName(m.personId))}</b> · ${esc(medName(m))}</span><span class="chip warn">${st.qty} ${st.unit} left · ${st.days} day${st.days === 1 ? '' : 's'}</span></div>`; }).join('')}
+          ${same.map(x => `<div class="li"><span class="grow">⚠ <b>${esc(H.personInfo(state, x.p).name)}</b>: ${x.g.meds.map(m => esc(medName(m))).join(' and ')} both have ${esc(x.g.ingredient)}</span></div>`).join('')}
+          ${refills.length || same.length ? '' : '<div class="empty">No refills due in the next 7 days.</div>'}</div></div></div>
       <div style="height:16px"></div><div class="card"><h2>Allergies</h2><div class="list">${people.filter(p => p.allergies).map(p => `<div class="li"><span class="grow"><b class="clickable" data-act="h-person" data-id="${p.id}">${esc(H.personInfo(state, p).name)}</b></span>${lines(p.allergies).map(x => `<span class="chip bad">${esc(x)}</span>`).join(' ')}</div>`).join('') || '<div class="empty">No allergies recorded.</div>'}</div></div>
-      <p class="small muted">Coming next: medicines and the dose calculator (step 2), readings and the doctor printout (step 3), records and scans (step 4).</p>`;
+      <p class="small muted">Coming next: readings and the doctor printout (step 3), records and scans (step 4).</p>`;
   }
 
   function vHPeople() {
@@ -1509,6 +1517,292 @@
     if (!a.driveTo) a.driveTo = def.to || '12:00';
     a.driveLabel = driveLabel(a);
   }
+
+  // ---------- Health step 2 (spec §14, built 19 Dec 2026): Medicines, Medicine checklist, Dose calculator ----------
+  const hMed = id => HS().meds.find(m => m.id === id);
+  const hBottle = id => HS().bottles.find(b => b.id === id);
+  const medName = m => m.name || m.generic || 'Medicine';
+  const hDT = s => s ? hTime(s.slice(11)) + (s.slice(0, 10) !== todayStr() ? ' <span class="muted small">' + fmtDS(s.slice(0, 10)) + '</span>' : '') : '';
+  const givers = () => [...new Set([...(state.members || []).filter(m => m.role !== 'child').map(m => m.name), ...state.staff.filter(s => E.isActive(s, todayStr())).map(s => s.nickname || s.fullName)].filter(Boolean))];
+  const ageMonths = p => { const a = H.age(H.personInfo(state, p).birthday, todayStr()); return a ? a.years * 12 + a.months : null; };
+  /** Latest weight of a person and how old it is. */
+  function hWeight(pid) {
+    const m = H.latestMeasures(state, pid).weight;
+    return m ? { kg: m.kg, date: m.date, days: U.daysBetween(m.date, todayStr()) } : null;
+  }
+  /** Reference flags for one dose of a medicine for its person (spec §14.7: only flags). */
+  function medFlags(m, mg, at) {
+    const p = hPerson(m.personId), b = hBottle(m.bottleId), w = hWeight(m.personId), r = (m.ingredients || []).map(x => x.toLowerCase()).find(x => H.REFS[x]);
+    if (!r || !(mg > 0)) return [];
+    const prev = H.givenSince(HS(), m.personId, r, at || H.nowStr(), 24);
+    return H.checkDose({ ingredient: r, mg, kg: w ? w.kg : 0, ageMonths: p ? ageMonths(p) : null, mgLast24: prev.reduce((t, x) => t + (+x.mg || 0), 0), countLast24: prev.length,
+      slackMg: H.LIQUID(m.form) && b ? (b.step || 0.5) * H.mgPerMl(b) / 2 : 0 });
+  }
+
+  /** Today's doses with Given / Skip buttons; used by the Medicine checklist (no PIN) and Health today. */
+  function medChecklist(d, owner) {
+    const h = HS(), now = H.nowStr(), rows = H.doseRows(h, d).filter(r => hPerson(r.med.personId));
+    const prn = h.meds.filter(m => (m.schedule || {}).type === 'prn' && H.medActiveOn(m, d) && hPerson(m.personId));
+    const row = r => {
+      const m = r.med, late = !r.rec && r.due < now;
+      const st = r.rec ? (r.rec.skipped ? `<span class="chip">Skipped${r.rec.note ? ': ' + esc(r.rec.note) : ''}</span>` : `<span class="chip ok">✓ Given ${hTime(r.rec.at.slice(11))}${r.rec.by ? ' · ' + esc(r.rec.by) : ''}</span>`)
+        : `<button class="btn sm primary" data-act="h-give" data-m="${m.id}" data-due="${r.due}" data-o="${owner ? 1 : ''}">Given</button><button class="btn sm" data-act="h-skip" data-m="${m.id}" data-due="${r.due}">Skip</button>`;
+      return `<div class="li${late ? ' late' : ''}"><span class="time">${hTime(r.time)}${late ? '<br><span class="small bad-t">late</span>' : ''}</span>
+        <span class="grow"><b>${esc(hName(m.personId))}</b> · ${esc(medName(m))}<div class="small">${esc(H.doseText(m, hBottle(m.bottleId)))}${(m.schedule || {}).meals ? ' · ' + esc((m.schedule || {}).meals) + ' meals' : ''}</div></span>
+        <span class="row nowrap">${st}</span></div>`;
+    };
+    const prnRow = m => {
+      const s = H.prnStatus(h, m, now);
+      const when = s.maxReached ? `<span class="chip warn">${s.count} of ${m.schedule.maxPerDay} in 24 hours${s.freeAt ? ' · next after ' + hDT(s.freeAt) : ''}</span>`
+        : s.tooSoon ? `<span class="chip warn">Next dose allowed at ${hDT(s.nextAt)}</span>` : `<span class="chip ok">Can be given now</span>`;
+      return `<div class="li"><span class="time small">as needed</span><span class="grow"><b>${esc(hName(m.personId))}</b> · ${esc(medName(m))}<div class="small">${esc(H.doseText(m, hBottle(m.bottleId)))} · at least ${esc(m.schedule.gapH)} hours apart${s.last ? ' · last ' + hDT(s.last.at) : ''}</div></span>
+        <span class="row nowrap">${when}<button class="btn sm${s.tooSoon || s.maxReached ? '' : ' primary'}" data-act="h-give" data-m="${m.id}" data-due="" data-o="${owner ? 1 : ''}">Given</button></span></div>`;
+    };
+    return `<div class="list">${rows.map(row).join('') || '<div class="empty">No scheduled doses today.</div>'}</div>
+      ${prn.length ? `<div class="section-title">As needed</div><div class="list">${prn.map(prnRow).join('')}</div>` : ''}`;
+  }
+  function vHCheck() {
+    const d = todayStr(), rows = H.doseRows(HS(), d), given = rows.filter(r => r.rec).length;
+    return `<div class="head"><h1>💊 Medicine checklist</h1><span class="sub">${fmtDL(d)} · ${given} of ${rows.length} scheduled doses done</span></div>
+      <div class="card">${medChecklist(d, false)}</div>
+      <p class="small muted">Tick <b>Given</b> right after giving a dose; the time and who gave it are kept. A dose of an as-needed medicine can't be marked before its time: ask a parent. Late doses are in red. Only names, medicines, doses and times show here; the rest of the health records need the Health PIN.</p>`;
+  }
+  function giveModal(mid, due, owner) {
+    const h = HS(), m = hMed(mid); if (!m) return;
+    const b = hBottle(m.bottleId), mg = H.doseMg(m, b), now = H.nowStr(), prn = !due;
+    const s = prn ? H.prnStatus(h, m, now) : null, blocked = prn && (s.tooSoon || s.maxReached);
+    const flags = medFlags(m, mg, now);
+    const why = blocked ? (s.maxReached ? `Already ${s.count} doses in 24 hours (limit ${m.schedule.maxPerDay}).` : `Too soon: the last dose was at ${hDT(s.last.at)}; the next is allowed at ${hDT(s.nextAt)}.`) : '';
+    if (blocked && !owner) {
+      modal('Not yet', `<p><b>${esc(hName(m.personId))}</b> · ${esc(medName(m))}</p><div class="alert warn">${why}</div><p class="small">Ask a parent before giving another dose.</p>`, `<button class="btn primary" data-act="close">OK</button>`);
+      return;
+    }
+    modal('Dose given', `<p><b>${esc(hName(m.personId))}</b> · ${esc(medName(m))} · <b>${esc(H.doseText(m, b))}</b>${due ? ' · due ' + hTime(due.slice(11)) : ' · as needed'}</p>
+      ${b ? `<p class="small muted">Bottle: ${esc(b.name)} (${esc(H.bottleText(b))})</p>` : ''}
+      ${blocked ? `<div class="alert warn">${why}</div>` : ''}${flags.map(f => `<div class="alert warn">⚠ ${esc(f)}</div>`).join('')}
+      <form data-form="h-give" class="form" id="h-give-form"><input type="hidden" name="m" value="${m.id}"><input type="hidden" name="due" value="${esc(due || '')}">
+        <label class="field">Given by<select name="by" required>${opt('', '— who gave it —', ui.hGiver || '')}${givers().map(g => opt(g, g, ui.hGiver || '')).join('')}</select></label>
+        <label class="field">Time given<input type="datetime-local" name="at" value="${now}" max="${now}" required></label>
+        <label class="field full">Note (optional)<input name="note" placeholder="e.g., Temperature 38.6 °C; vomited after 10 minutes"></label>
+        ${blocked ? `<label class="field full small row"><input type="checkbox" name="override" required> A parent decided to give it anyway</label>` : ''}</form>`,
+      `<button class="btn" data-act="close">Cancel</button><button class="btn primary" type="submit" form="h-give-form">Save</button>`);
+  }
+
+  function medRow(m, d) {
+    const b = hBottle(m.bottleId), mg = H.doseMg(m, b), st = H.stockInfo(m, d), flags = H.medActiveOn(m, d) ? medFlags(m, mg) : [], dr = hDoctor(m.doctorId), w = hWeight(m.personId);
+    return `<tr><td><b class="clickable" data-act="h-med" data-id="${m.id}">${esc(medName(m))}</b><div class="small muted">${esc([m.generic && m.generic !== m.name ? m.generic : '', H.FORMS[m.form] || '', b ? H.bottleText(b) : m.strengthMg ? m.strengthMg + ' mg' : ''].filter(Boolean).join(' · '))}</div>
+        ${m.purpose ? `<div class="small">For: ${esc(m.purpose)}</div>` : ''}</td>
+      <td>${esc(hName(m.personId))}</td><td class="nowrap"><b>${esc(H.doseText(m, b))}</b></td>
+      <td class="small">${esc(H.scheduleText(m, fmtD))}${m.start ? `<div class="muted">from ${fmtD(m.start)}</div>` : ''}${dr ? `<div class="muted">${esc(dr.name)}</div>` : ''}</td>
+      <td class="small nowrap">${st ? `${st.qty} ${st.unit}${st.days != null ? `<div class="${st.refill ? 'bad-t' : 'muted'}">${st.refill ? 'Refill: ' : ''}${st.days} day${st.days === 1 ? '' : 's'} left</div>` : ''}` : '<span class="muted">—</span>'}</td>
+      <td class="small">${flags.map(f => `<div><span class="chip warn">⚠ ${esc(f)}</span></div>`).join('')}${flags.length && w && w.days > 30 ? `<div class="muted">Weight from ${fmtD(w.date)}</div>` : ''}</td></tr>`;
+  }
+  function vHMeds() {
+    const h = HS(), d = todayStr(), who = ui.hMedWho || '';
+    const mine = h.meds.filter(m => (!who || m.personId === who) && hPerson(m.personId));
+    const act = mine.filter(m => H.medActiveOn(m, d) || (m.active !== false && m.start > d)), past = mine.filter(m => !act.includes(m));
+    const warn = h.people.flatMap(p => H.sameIngredient(h.meds, p.id, d).map(g => ({ p, g }))).filter(x => !who || x.p.id === who);
+    const ids = new Set(mine.map(m => m.id)), since = U.addDays(d, -14);
+    const log = h.doses.filter(x => ids.has(x.medId) && (x.at || x.due || '').slice(0, 10) >= since).sort((a, b) => (b.at || b.due).localeCompare(a.at || a.due));
+    const head = '<tr><th>Medicine</th><th>Person</th><th>Dose</th><th>Schedule</th><th>Stock</th><th>Checks</th></tr>';
+    return `<div class="head"><h1>🩺 Medicines</h1><span class="spacer"></span>
+        <select class="inp" style="width:auto" data-change="h-med-who">${opt('', 'Everyone', who)}${h.people.filter(p => p.active !== false).map(p => opt(p.id, H.personInfo(state, p).name, who)).join('')}</select>
+        <button class="btn primary" data-act="h-med">+ Medicine</button></div>${hTabs()}
+      ${warn.map(x => `<div class="alert warn">⚠ <b>${esc(H.personInfo(state, x.p).name)}</b> has ${x.g.meds.length} active medicines with <b>${esc(x.g.ingredient)}</b>: ${x.g.meds.map(m => esc(medName(m))).join(' and ')}. Their doses count together.</div>`).join('')}
+      <div class="card flush"><div class="scroll-x"><table class="t"><thead>${head}</thead><tbody>${act.map(m => medRow(m, d)).join('') || '<tr><td colspan="6" class="empty">No active medicines.</td></tr>'}</tbody></table></div></div>
+      ${past.length ? `<details style="margin-top:12px"><summary class="small">Stopped and finished (${past.length})</summary><div class="card flush"><div class="scroll-x"><table class="t"><thead>${head}</thead><tbody>${past.map(m => medRow(m, d)).join('')}</tbody></table></div></div></details>` : ''}
+      <div class="section-title">Doses given — last 14 days</div>
+      <div class="card flush"><div class="scroll-x"><table class="t"><thead><tr><th>When</th><th>Person</th><th>Medicine</th><th>Dose</th><th>By</th><th>Note</th><th></th></tr></thead><tbody>
+        ${log.map(x => { const m = hMed(x.medId); return `<tr><td class="nowrap">${x.skipped ? fmtDS(x.due.slice(0, 10)) + ' ' + hTime(x.due.slice(11)) : fmtDS(x.at.slice(0, 10)) + ' ' + hTime(x.at.slice(11))}${x.due ? '' : ' <span class="muted small">as needed</span>'}</td><td>${esc(hName(m.personId))}</td><td>${esc(medName(m))}</td>
+          <td class="nowrap">${x.skipped ? '<span class="chip">Skipped</span>' : esc(x.amount || '')}</td><td>${esc(x.by || '')}</td><td class="small">${esc(x.note || '')}${x.override ? ' <span class="chip warn">given early by a parent</span>' : ''}</td>
+          <td><button class="btn sm" data-act="h-dose-del" data-id="${x.id}">Remove</button></td></tr>`; }).join('') || '<tr><td colspan="7" class="empty">No doses recorded yet.</td></tr>'}</tbody></table></div></div>`;
+  }
+  function medModal(id, preset) {
+    const h = HS(), m = id ? hMed(id) : Object.assign({ form: 'syrup', schedule: { type: 'times', times: ['08:00', '20:00'] }, start: todayStr(), active: true, personId: ui.hMedWho || '' }, preset || {});
+    const s = m.schedule || {}, f = m.form || 'syrup', t = s.type || 'times';
+    const people = h.people.filter(p => p.active !== false || p.id === m.personId);
+    const days = m.start && m.end ? U.daysBetween(m.start, m.end) + 1 : '';
+    modal(id ? 'Edit medicine' : 'Add a medicine', `<form data-form="h-med" class="form" id="h-med-form"><input type="hidden" name="id" value="${m.id || ''}">
+      <label class="field">Person<select name="personId" required>${opt('', '— choose —', m.personId)}${people.map(p => opt(p.id, H.personInfo(state, p).name, m.personId)).join('')}</select></label>
+      <label class="field">Medicine (brand)<input name="name" required value="${esc(m.name || '')}" placeholder="e.g., Calpol"></label>
+      <label class="field">Generic name<input name="generic" value="${esc(m.generic || '')}" placeholder="e.g., Paracetamol"></label>
+      <label class="field">Active ingredients (comma between)<input name="ingredients" list="h-ings" value="${esc((m.ingredients || []).join(', '))}" placeholder="e.g., paracetamol"></label>
+      <datalist id="h-ings">${['paracetamol', 'ibuprofen', 'cetirizine', 'loratadine', 'salbutamol', 'amoxicillin', 'co-amoxiclav', 'cefuroxime', 'azithromycin', 'carbocisteine', 'ambroxol', 'phenylephrine', 'chlorphenamine', 'zinc', 'ascorbic acid', 'losartan', 'amlodipine', 'metformin'].map(x => `<option value="${x}">`).join('')}</datalist>
+      <label class="field">Form<select name="form" data-change="h-med-form">${Object.entries(H.FORMS).map(([k, l]) => opt(k, l, f)).join('')}</select></label>
+      <label class="field mf-liquid"${H.LIQUID(f) ? '' : ' hidden'}>Bottle<select name="bottleId">${opt('', '— choose the bottle —', m.bottleId)}${h.bottles.map(b => opt(b.id, b.name + ' (' + H.bottleText(b) + ')', m.bottleId)).join('')}</select></label>
+      <label class="field mf-liquid"${H.LIQUID(f) ? '' : ' hidden'}>Dose in mL<input name="doseMl" inputmode="decimal" value="${esc(m.doseMl || '')}" placeholder="e.g., 5"></label>
+      <label class="field mf-liquid"${H.LIQUID(f) ? '' : ' hidden'}>…or dose in mg (mL worked out)<input name="doseMgL" inputmode="decimal" placeholder="e.g., 250"></label>
+      <label class="field mf-count"${H.COUNTED(f) ? '' : ' hidden'}>Strength (mg each)<input name="strengthMg" inputmode="decimal" value="${esc(m.strengthMg || '')}" placeholder="e.g., 500"></label>
+      <label class="field mf-count"${H.COUNTED(f) ? '' : ' hidden'}>How many each dose<input name="units" inputmode="decimal" value="${esc(m.units || '')}" placeholder="e.g., 1 or 0.5"></label>
+      <label class="field mf-other"${!H.LIQUID(f) && !H.COUNTED(f) ? '' : ' hidden'}>Dose<input name="doseText" value="${esc(m.doseText || '')}" placeholder="e.g., 2 puffs; thin layer"></label>
+      <div class="section-title full">When</div>
+      <label class="field">Schedule<select name="stype" data-change="h-med-form">${opt('times', 'At fixed times', t)}${opt('every', 'Every N hours', t)}${opt('prn', 'As needed (e.g., for fever)', t)}</select></label>
+      <label class="field ms-times"${t === 'times' ? '' : ' hidden'}>Times (e.g., 08:00 20:00)<input name="times" value="${esc((s.times || []).join(' '))}" placeholder="08:00 14:00 20:00"></label>
+      <label class="field ms-every"${t === 'every' ? '' : ' hidden'}>Every … hours<input name="everyH" type="number" min="1" max="24" value="${esc(s.everyH || 8)}"></label>
+      <label class="field ms-every"${t === 'every' ? '' : ' hidden'}>First dose at<input name="firstAt" type="time" value="${esc(s.firstAt || '08:00')}"></label>
+      <label class="field ms-prn"${t === 'prn' ? '' : ' hidden'}>At least … hours apart<input name="gapH" inputmode="decimal" value="${esc(s.gapH || '')}" placeholder="as the doctor said, e.g. 4"></label>
+      <label class="field ms-prn"${t === 'prn' ? '' : ' hidden'}>At most … doses in 24 hours<input name="maxPerDay" type="number" min="1" value="${esc(s.maxPerDay || '')}" placeholder="e.g. 4"></label>
+      <label class="field">Meals<select name="meals">${opt('', 'Any time', s.meals)}${opt('before', 'Before meals', s.meals)}${opt('after', 'After meals', s.meals)}${opt('with', 'With meals', s.meals)}</select></label>
+      <label class="field">Start<input type="date" name="start" value="${esc(m.start || '')}"></label>
+      <label class="field">For how many days<input name="days" type="number" min="1" value="${esc(days)}" placeholder="empty = ongoing"></label>
+      <div class="section-title full">More</div>
+      <label class="field">Prescribed by<select name="doctorId">${opt('', '—', m.doctorId)}${h.doctors.map(dr => opt(dr.id, dr.name, m.doctorId)).join('')}</select></label>
+      <label class="field">What it's for<input name="purpose" value="${esc(m.purpose || '')}" placeholder="e.g., Fever above 38 °C"></label>
+      <label class="field">Stock on hand (mL, tablets…)<input name="stockQty" inputmode="decimal" value="${esc(m.stockQty == null ? '' : m.stockQty)}" placeholder="e.g., 60 (mL) or 20 (tablets)"></label>
+      <label class="field">Status<select name="active">${opt('1', 'Active', m.active === false ? '0' : '1')}${opt('0', 'Stopped', m.active === false ? '0' : '1')}</select></label>
+      <label class="field full">Doctor's instructions / notes<textarea name="notes">${esc(m.notes || '')}</textarea></label>
+      <div class="full small muted">Type the dose the doctor gave. The app never chooses a dose; it only works out mL and flags doses outside the usual range for paracetamol and ibuprofen.</div></form>`,
+      `${id ? `<button class="btn" data-act="h-med-del" data-id="${id}">Delete</button><span class="spacer"></span>` : ''}<button class="btn" data-act="close">Cancel</button><button class="btn primary" type="submit" form="h-med-form">Save</button>`, true);
+  }
+
+  // Dose calculator (spec §14.6): mL for the bottle, flags only
+  function calcOut() {
+    const c = ui.hCalc || {}, b = hBottle(c.bottleId), p = c.personId ? hPerson(c.personId) : null;
+    if (!b) return '<div class="empty">Choose the bottle.</div>';
+    const kg = +c.kg > 0 ? +c.kg : 0, r = H.calc({ bottle: b, mg: c.mode === 'mg' ? +c.mg : 0, mgPerKg: c.mode === 'kg' ? +c.mgPerKg : 0, kg });
+    const big = `<div class="calc-bottle">${esc(b.name)}<span>${esc(H.bottleText(b))} = ${H.round(H.mgPerMl(b), 2)} mg in 1 mL · measure ${b.step || 0.5} mL</span></div>`;
+    if (!r) return big + `<div class="empty">${c.mode === 'kg' && !kg ? 'Type the weight.' : 'Type the doctor\'s dose.'}</div>`;
+    const prev = p ? H.givenSince(HS(), p.id, b.ingredient, H.nowStr(), 24) : [];
+    const flags = H.checkDose({ ingredient: b.ingredient, mg: r.mgGiven, kg, ageMonths: p ? ageMonths(p) : null, mgLast24: prev.reduce((t, x) => t + (+x.mg || 0), 0), countLast24: prev.length, slackMg: r.slackMg });
+    return big + `<div class="calc-res">Give <b>${r.ml} mL</b></div>
+      <div class="small">= ${r.mgGiven} mg${r.perKg ? ' (' + r.perKg + ' mg/kg for ' + kg + ' kg)' : ''}. Exact: ${r.rawMl} mL for ${r.mg} mg, rounded to the ${r.step} mL measure.</div>
+      ${prev.length ? `<div class="small muted">Already given in the last 24 hours: ${prev.length} dose${prev.length === 1 ? '' : 's'}, ${prev.reduce((t, x) => t + (+x.mg || 0), 0)} mg of ${esc(b.ingredient)}.</div>` : ''}
+      ${flags.map(f => `<div class="alert warn">⚠ ${esc(f)}</div>`).join('')}
+      <div class="alert info">Follow your doctor's instructions. This works out the mL only; it does not choose the dose.</div>
+      ${p ? `<button class="btn primary" data-act="h-calc-save">Save as a medicine for ${esc(H.personInfo(state, p).name)}</button>` : ''}`;
+  }
+  function calcWeightNote() {
+    const c = ui.hCalc || {}, p = c.personId ? hPerson(c.personId) : null, w = p ? hWeight(p.id) : null;
+    if (!p) return '';
+    return (w ? `Last weight ${w.kg} kg on ${fmtD(w.date)}${w.days > 30 ? ` <span class="bad-t">(${w.days} days ago: weigh again for a weight-based dose)</span>` : ''}` : (+c.kg > 0 ? 'No weight recorded yet.' : '<span class="bad-t">No weight recorded yet.</span>'))
+      + (+c.kg > 0 && (!w || +c.kg !== w.kg) ? `<div><button class="btn sm" type="button" data-act="h-calc-weight">Save ${esc(c.kg)} kg as today's weight</button></div>` : '');
+  }
+  function vHDose() {
+    const h = HS(), c = ui.hCalc = ui.hCalc || { mode: 'mg', bottleId: (h.bottles[0] || {}).id || '' };
+    const p = c.personId ? hPerson(c.personId) : null, w = p ? hWeight(p.id) : null;
+    if (p && c.kgFor !== p.id) { c.kg = w ? w.kg : ''; c.kgFor = p.id; }
+    const refs = Object.values(H.REFS).map(r => `<tr><td><b>${r.name}</b></td><td class="small">${esc(r.text)}</td><td class="small">${r.sources.map(([n, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(n)}</a>`).join('<br>')}</td></tr>`).join('');
+    return `<div class="head"><h1>🩺 Dose calculator</h1><span class="sub">Turns the doctor's dose into mL for the bottle at home</span></div>${hTabs()}
+      <div class="grid g2"><div class="card"><form class="form" id="h-calc-form" onsubmit="return false">
+        <label class="field">Person (for the weight)<select name="personId" data-change="h-calc-p">${opt('', '— no one —', c.personId)}${h.people.filter(x => x.active !== false).map(x => opt(x.id, H.personInfo(state, x).name, c.personId)).join('')}</select></label>
+        <label class="field">Bottle<select name="bottleId" data-change="h-calc" data-live="h-calc">${h.bottles.map(b => opt(b.id, b.name, c.bottleId)).join('')}</select></label>
+        <label class="field">The doctor's dose is<select name="mode" data-change="h-calc" data-live="h-calc">${opt('mg', 'mg a dose', c.mode)}${opt('kg', 'mg per kg', c.mode)}</select></label>
+        <label class="field">${c.mode === 'kg' ? 'mg per kg' : 'mg'}<input name="${c.mode === 'kg' ? 'mgPerKg' : 'mg'}" inputmode="decimal" data-live="h-calc" value="${esc(c.mode === 'kg' ? c.mgPerKg || '' : c.mg || '')}" placeholder="${c.mode === 'kg' ? 'e.g., 15' : 'e.g., 250'}"></label>
+        <label class="field">Weight (kg)<input name="kg" inputmode="decimal" data-live="h-calc" value="${esc(c.kg || '')}" placeholder="e.g., 18"></label>
+        <div class="field small" id="h-calc-w">${calcWeightNote()}</div></form></div>
+        <div class="card" id="h-calc-out">${calcOut()}</div></div>
+      <div class="section-title">Bottles at home</div>
+      <div class="card flush"><table class="t"><thead><tr><th>Bottle</th><th>Ingredient</th><th>Strength</th><th>Measure</th><th></th></tr></thead><tbody>
+        ${h.bottles.map(b => `<tr><td><b>${esc(b.name)}</b> <span class="muted small">${esc(H.FORMS[b.form] || '')}</span></td><td>${esc(b.ingredient)}</td><td>${esc(H.bottleText(b))}</td><td>${b.step || 0.5} mL</td><td><button class="btn sm" data-act="h-bottle" data-id="${b.id}">Edit</button></td></tr>`).join('') || '<tr><td colspan="5" class="empty">No bottles yet.</td></tr>'}</tbody></table></div>
+      <button class="btn" style="margin-top:8px" data-act="h-bottle">+ Bottle</button>
+      <div class="section-title">Usual ranges used for the checks</div>
+      <div class="card flush"><table class="t"><thead><tr><th>Medicine</th><th>Usual dose for children</th><th>Checked against</th></tr></thead><tbody>${refs}</tbody></table></div>
+      <p class="small muted">Checked 19 Dec 2026. These only flag a dose outside the usual range; they never fill in a dose. Your paediatrician's instructions come first.</p>`;
+  }
+  function bottleModal(id) {
+    const b = id ? hBottle(id) : { step: 0.5, form: 'syrup', ml: 5 };
+    modal(id ? 'Edit bottle' : 'Add a bottle', `<form data-form="h-bottle" class="form" id="h-bottle-form"><input type="hidden" name="id" value="${b.id || ''}">
+      <label class="field full">Name on the bottle<input name="name" required value="${esc(b.name || '')}" placeholder="e.g., Tempra Drops 100 mg/mL"></label>
+      <label class="field">Active ingredient<input name="ingredient" list="h-ings2" required value="${esc(b.ingredient || '')}" placeholder="e.g., paracetamol"></label>
+      <datalist id="h-ings2"><option value="paracetamol"><option value="ibuprofen"><option value="cetirizine"><option value="amoxicillin"></datalist>
+      <label class="field">Form<select name="form">${opt('syrup', 'Syrup / suspension', b.form)}${opt('drops', 'Drops', b.form)}</select></label>
+      <label class="field">Strength: mg<input name="mg" inputmode="decimal" required value="${esc(b.mg || '')}" placeholder="e.g., 250"></label>
+      <label class="field">…in mL<input name="ml" inputmode="decimal" required value="${esc(b.ml || '')}" placeholder="e.g., 5"></label>
+      <label class="field">Measure (cup or syringe marks)<select name="step">${[0.5, 0.25, 0.2, 0.1, 1].map(x => opt(String(x), x + ' mL' + (x === 0.5 ? ' (cup)' : x === 0.1 ? ' (syringe or dropper)' : ''), String(b.step || 0.5))).join('')}</select></label>
+      <div class="full small muted">Copy the strength from the label, e.g. "250 mg/5 mL" → 250 mg in 5 mL. Doses are rounded to the measure.</div></form>`,
+      `${id ? `<button class="btn" data-act="h-bottle-del" data-id="${id}">Delete</button><span class="spacer"></span>` : ''}<button class="btn" data-act="close">Cancel</button><button class="btn primary" type="submit" form="h-bottle-form">Save</button>`);
+  }
+  function medFormUI() {
+    const f = document.getElementById('h-med-form'); if (!f) return;
+    const form = f.form.value, t = f.stype.value;
+    f.querySelectorAll('.mf-liquid').forEach(el => { el.hidden = !H.LIQUID(form); });
+    f.querySelectorAll('.mf-count').forEach(el => { el.hidden = !H.COUNTED(form); });
+    f.querySelectorAll('.mf-other').forEach(el => { el.hidden = H.LIQUID(form) || H.COUNTED(form); });
+    ['times', 'every', 'prn'].forEach(k => f.querySelectorAll('.ms-' + k).forEach(el => { el.hidden = t !== k; }));
+  }
+  const hNum = v => { const x = parseFloat(String(v == null ? '' : v).replace(',', '.')); return isFinite(x) ? x : null; };
+
+  const MACT = {
+    'h-give': ds => giveModal(ds.m, ds.due, !!ds.o && ui.hUnlocked),
+    'h-skip': ds => { const m = hMed(ds.m); if (!m) return;
+      modal('Skip this dose', `<p><b>${esc(hName(m.personId))}</b> · ${esc(medName(m))} · due ${hTime(ds.due.slice(11))}</p><form data-form="h-skip" class="form" id="h-skip-form" style="grid-template-columns:1fr"><input type="hidden" name="m" value="${m.id}"><input type="hidden" name="due" value="${esc(ds.due)}">
+        <label class="field">Why (required)<input name="note" required placeholder="e.g., Asleep; no fever; doctor said stop"></label><label class="field">Recorded by<select name="by">${givers().map(g => opt(g, g, ui.hGiver || '')).join('')}</select></label></form>`,
+        `<button class="btn" data-act="close">Cancel</button><button class="btn primary" type="submit" form="h-skip-form">Skip dose</button>`); },
+    'h-med': ds => medModal(ds.id),
+    'h-med-del': ds => { const h = HS(), m = hMed(ds.id); if (!m) return; const n = h.doses.filter(x => x.medId === m.id).length;
+      if (!confirm('Delete ' + medName(m) + (n ? ' and its ' + n + ' recorded dose(s)?\n\nTo keep the history, set Status to Stopped instead.' : '?'))) return;
+      h.meds = h.meds.filter(x => x.id !== m.id); h.doses = h.doses.filter(x => x.medId !== m.id); closeModal(); commit('Deleted a medicine', hName(m.personId)); },
+    'h-dose-del': ds => { const h = HS(), x = h.doses.find(y => y.id === ds.id); if (!x || !confirm('Remove this dose record?' + (x.skipped ? '' : ' The stock is put back.'))) return;
+      const m = hMed(x.medId); if (m && !x.skipped && m.stockQty != null && m.stockQty !== '') m.stockQty = H.round(+m.stockQty + H.perDose(m), 2);
+      h.doses = h.doses.filter(y => y.id !== x.id); commit('Removed a dose record', m ? hName(m.personId) : ''); },
+    'h-bottle': ds => bottleModal(ds.id),
+    'h-bottle-del': ds => { const h = HS(), used = h.meds.filter(m => m.bottleId === ds.id).length; if (used) { toast('Used by ' + used + ' medicine(s): change them first.'); return; }
+      if (!confirm('Delete this bottle?')) return; h.bottles = h.bottles.filter(b => b.id !== ds.id); closeModal(); commit('Deleted a bottle'); },
+    'h-calc-save': () => { const c = ui.hCalc || {}, b = hBottle(c.bottleId); const r = b && H.calc({ bottle: b, mg: c.mode === 'mg' ? +c.mg : 0, mgPerKg: c.mode === 'kg' ? +c.mgPerKg : 0, kg: +c.kg });
+      if (!r) return; medModal(null, { personId: c.personId, form: b.form || 'syrup', bottleId: b.id, doseMl: r.ml, ingredients: [b.ingredient], name: b.name.replace(/\s*\d.*$/, ''), generic: b.ingredient.replace(/^./, x => x.toUpperCase()), schedule: { type: 'prn' } }); },
+    'h-calc-weight': () => { const c = ui.hCalc || {}; if (!c.personId || !(+c.kg > 0)) return; HS().measures.push({ id: uid('hm_'), personId: c.personId, date: todayStr(), weightKg: H.round(+c.kg, 2), heightCm: null }); commit('Added a measurement', hName(c.personId)); },
+  };
+  const MFORMS = {
+    'h-give': fd => {
+      const h = HS(), m = hMed(fd.get('m')); if (!m) return;
+      const due = fd.get('due') || '', at = String(fd.get('at') || '').slice(0, 16), b = hBottle(m.bottleId);
+      if (due && h.doses.some(x => x.medId === m.id && x.due === due)) { closeModal(); render(); return; }
+      if (!due) { const s = H.prnStatus(h, m, at); if ((s.tooSoon || s.maxReached) && !(ui.hUnlocked && fd.get('override'))) { toast('Not yet: ask a parent.'); return; } }
+      ui.hGiver = fd.get('by');
+      h.doses.push({ id: uid('hx_'), medId: m.id, due, at, by: fd.get('by'), mg: H.doseMg(m, b), amount: H.doseText(m, b), note: String(fd.get('note') || '').trim(), skipped: false, override: !!fd.get('override') });
+      if (m.stockQty != null && m.stockQty !== '') m.stockQty = Math.max(0, H.round(+m.stockQty - H.perDose(m), 2));
+      closeModal(); commit('Gave a medicine dose', hName(m.personId)); toast('Saved: given at ' + hTime(at.slice(11)) + '.');
+    },
+    'h-skip': fd => { const h = HS(), m = hMed(fd.get('m')); if (!m) return; const due = fd.get('due');
+      if (!h.doses.some(x => x.medId === m.id && x.due === due)) h.doses.push({ id: uid('hx_'), medId: m.id, due, at: '', by: fd.get('by') || '', skipped: true, note: String(fd.get('note') || '').trim() });
+      closeModal(); commit('Skipped a medicine dose', hName(m.personId)); },
+    'h-med': fd => {
+      const h = HS(), id = fd.get('id'); let m = id ? hMed(id) : null;
+      const form = fd.get('form'), type = fd.get('stype'), b = hBottle(fd.get('bottleId'));
+      const times = String(fd.get('times') || '').split(/[\s,;]+/).filter(Boolean).map(x => { const t = H.toMin(x.length <= 2 ? x + ':00' : x); return t == null ? null : H.fromMin(t); });
+      if (type === 'times' && (!times.length || times.includes(null))) { toast('Write the times like 08:00 20:00.'); return; }
+      let doseMl = hNum(fd.get('doseMl'));
+      if (H.LIQUID(form)) {
+        if (!b) { toast('Choose the bottle (add it under Dose calculator › + Bottle).'); return; }
+        const mgL = hNum(fd.get('doseMgL')); if (!doseMl && mgL) doseMl = H.calc({ bottle: b, mg: mgL }).ml;
+        if (!(doseMl > 0)) { toast('Type the dose in mL or in mg.'); return; }
+      }
+      const gapH = hNum(fd.get('gapH')), maxPerDay = hNum(fd.get('maxPerDay'));
+      if (type === 'prn' && !(gapH > 0)) { toast('Type how many hours apart the doses must be (from the doctor or the label).'); return; }
+      if (!m) { m = { id: uid('hmd_') }; h.meds.push(m); }
+      const start = fd.get('start') || todayStr(), days = hNum(fd.get('days'));
+      let ings = String(fd.get('ingredients') || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
+      if (!ings.length && b && H.LIQUID(form)) ings = [b.ingredient];
+      Object.assign(m, { personId: fd.get('personId'), name: String(fd.get('name')).trim(), generic: String(fd.get('generic') || '').trim(), ingredients: ings, form,
+        bottleId: H.LIQUID(form) ? b.id : '', doseMl: H.LIQUID(form) ? doseMl : null, strengthMg: H.COUNTED(form) ? hNum(fd.get('strengthMg')) : null, units: H.COUNTED(form) ? hNum(fd.get('units')) : null,
+        doseText: !H.LIQUID(form) && !H.COUNTED(form) ? String(fd.get('doseText') || '').trim() : '',
+        schedule: { type, times: type === 'times' ? times : [], everyH: type === 'every' ? hNum(fd.get('everyH')) : null, firstAt: type === 'every' ? fd.get('firstAt') : '', gapH: type === 'prn' ? gapH : null, maxPerDay: type === 'prn' ? maxPerDay : null, meals: fd.get('meals') || '' },
+        start, end: days > 0 ? U.addDays(start, Math.round(days) - 1) : '', doctorId: fd.get('doctorId') || '', purpose: String(fd.get('purpose') || '').trim(),
+        stockQty: hNum(fd.get('stockQty')), active: fd.get('active') !== '0', notes: String(fd.get('notes') || '').trim() });
+      closeModal(); commit(id ? 'Edited a medicine' : 'Added a medicine', hName(m.personId));
+      const fl = medFlags(m, H.doseMg(m, b)); if (fl.length) toast('Saved. ⚠ ' + fl[0]);
+    },
+    'h-bottle': fd => {
+      const h = HS(), id = fd.get('id'), mg = hNum(fd.get('mg')), ml = hNum(fd.get('ml'));
+      if (!(mg > 0) || !(ml > 0)) { toast('Type the strength as numbers, e.g. 250 mg in 5 mL.'); return; }
+      let b = id ? hBottle(id) : null; if (!b) { b = { id: uid('hb_') }; h.bottles.push(b); }
+      Object.assign(b, { name: String(fd.get('name')).trim(), ingredient: String(fd.get('ingredient')).trim().toLowerCase(), form: fd.get('form'), mg, ml, step: hNum(fd.get('step')) || 0.5 });
+      if (ui.hCalc && !ui.hCalc.bottleId) ui.hCalc.bottleId = b.id;
+      closeModal(); commit(id ? 'Edited a bottle' : 'Added a bottle', b.name);
+    },
+  };
+  const MCHANGE = {
+    'h-med-who': el => { ui.hMedWho = el.value; render(); },
+    'h-med-form': () => medFormUI(),
+    'h-calc-p': el => { ui.hCalc.personId = el.value; ui.hCalc.kgFor = null; render(); },
+    'h-calc': () => {
+      const f = document.getElementById('h-calc-form'); if (!f) return; const c = ui.hCalc, mode = f.mode.value;
+      c.bottleId = f.bottleId.value; c.kg = f.kg.value; if (f.mg) c.mg = f.mg.value; if (f.mgPerKg) c.mgPerKg = f.mgPerKg.value;
+      if (mode !== c.mode) { c.mode = mode; render(); return; }
+      const out = document.getElementById('h-calc-out'); if (out) out.innerHTML = calcOut();
+      const wn = document.getElementById('h-calc-w'); if (wn) wn.innerHTML = calcWeightNote();
+    },
+  };
 
   const HACT = {
     'h-lock': () => { ui.hUnlocked = false; render(); },
@@ -4490,12 +4784,13 @@
     e.preventDefault(); FORMS[f.dataset.form](new FormData(f), f);
   });
   document.addEventListener('change', e => { const el = e.target.closest('[data-change]'); if (el && CHANGE[el.dataset.change]) CHANGE[el.dataset.change](el, e); });
+  document.addEventListener('input', e => { const el = e.target.closest('[data-live]'); if (el && CHANGE[el.dataset.live]) CHANGE[el.dataset.live](el, e); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 
   const VIEWS = { today: vToday, day: vDay, week: vWeek, leads: vLeads, tasks: vTasks, staff: vStaff, attendance: vAttendance, settings: vSettings, meals: vMeals, month: vMonth, payroll: vPayroll, contrib: vContrib, planner: () => `<div class="head"><h1>Event planner</h1><span class="sub">Family occasions — once or every year</span></div>${eventsView()}`, account: vAccount, coaching: vCoaching, training: vTraining, handbook: vHandbook, reports: vReports };
   // Health screens (spec §14): each one behind the Health PIN
-  Object.assign(VIEWS, { health: healthView(vHealth), hpeople: healthView(vHPeople), hdoctors: healthView(vHDoctors), happts: healthView(vHAppts) });
-  Object.assign(ACT, HACT); Object.assign(FORMS, HFORMS); Object.assign(CHANGE, HCHANGE);
+  Object.assign(VIEWS, { health: healthView(vHealth), hpeople: healthView(vHPeople), hdoctors: healthView(vHDoctors), happts: healthView(vHAppts), hmeds: healthView(vHMeds), hdose: healthView(vHDose), hcheck: vHCheck });
+  Object.assign(ACT, HACT, MACT); Object.assign(FORMS, HFORMS, MFORMS); Object.assign(CHANGE, HCHANGE, MCHANGE);
   /** The household's own forms in formats/ become the templates' original files (works when opened through serve.ps1). */
   const FORMAT_FILES = { biodata: 'formats/biodata.docx', provisional: 'formats/contract Kasambahay provisional 2026.docx', regular: 'formats/contract Kasambahay 2026.docx' };
   async function attachFormats() {
