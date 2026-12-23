@@ -297,3 +297,12 @@ table.year .ym { display: inline-block; min-width: 22px; padding: 1px 4px; borde
 .calc-bottle { font-size: 22px; font-weight: 700; margin-bottom: 10px; }
 .calc-bottle span { display: block; font-size: 14px; font-weight: 400; color: var(--muted, #666); }
 .calc-res { font-size: 30px; margin: 6px 0; }
+/* Task Library details and task pop-up (23 Dec 2026) */
+.occ-desc { font-size: 15px; margin: 0 0 6px; }
+table.td-tbl { table-layout: fixed; width: 100%; min-width: 1000px; }
+table.td-tbl th, table.td-tbl td { vertical-align: top; overflow-wrap: normal; }
+.td-short { width: 14%; } .td-long { width: 18%; } .td-freq { width: 9%; } .td-skill { width: 16%; } .td-desc { width: 18%; } .td-steps-h { width: 25%; }
+.t.td-tbl thead th { position: sticky; top: 0; z-index: 3; background: var(--surface-2); }
+table.td-tbl tr.group td { background: #faf8f3; } table.td-tbl tr.inactive { opacity: .6; }
+ol.td-steps { margin: 0; padding-left: 18px; font-size: 13px; }
+#print-root table.td-tbl { min-width: 0; } #print-root ol.td-steps { font-size: inherit; padding-left: 14px; }

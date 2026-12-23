@@ -115,3 +115,6 @@ body { background: #fff; }
 .hb-doc.print .hb-ack h2 { font-size: 16pt; border-bottom: 1.5px solid #000; }
 .hb-doc.print .hb-sign { display: flex; gap: 18pt; margin-top: 26pt; } .hb-doc.print .hb-sign div { flex: 1; border-top: 1px solid #000; font-size: 9pt; padding-top: 2pt; }
 .hb-doc.print .hb-sign span { display: block; font-size: 11pt; margin-top: -16pt; height: 16pt; }
+
+/* a group heading stays with its first row (23 Dec 2026) */
+tr.keep { break-after: avoid; page-break-after: avoid; }

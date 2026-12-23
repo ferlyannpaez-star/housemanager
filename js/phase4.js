@@ -215,9 +215,10 @@
     }).filter(x => x.tasks || x.days);
   }
   function completion(state, from, to, by, today) {
+    const taskKey = o => { const t = o.templateId && state.tasks.find(x => x.id === o.templateId); return t ? root.MHM.TaskDetails.shortOf(t) : o.name.replace(/ — .*$/, ''); };
     const { occ } = occurrencesIn(state, from, [to, today || to].sort()[0], today), groups = {};
     occ.filter(o => !o.skipped && o.mainId).forEach(o => {
-      const k = by === 'category' ? o.categoryId : by === 'task' ? o.name.replace(/ — .*$/, '') : o.mainId;
+      const k = by === 'category' ? o.categoryId : by === 'task' ? taskKey(o) : o.mainId;
       const g = groups[k] = groups[k] || { key: k, total: 0, done: 0, redo: 0, partial: 0, not: 0, unmarked: 0, good: 0, ok: 0, poor: 0 };
       const m = (state.marks || {})[o.key]; g.total++;
       if (!m) g.unmarked++; else { if (g[m.status] != null) g[m.status]++; if (m.quality) g[m.quality]++; }

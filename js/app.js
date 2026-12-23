@@ -156,7 +156,7 @@
       const b = s.staff.find(x => x.id === 's_b');
       if (b && b.fullName === 'Helper B') { b.fullName = 'Helper B'; b.notes = (b.notes || '').replace('Sample record — rename to the real helper.', '').trim(); }
       if (b && !s.exceptions.some(e => e.staffId === 's_b' && e.date === '2026-11-14' && e.type === 'rest_worked'))
-        s.exceptions.push({ id: 'x-riza-1114', staffId: 's_b', type: 'rest_worked', date: '2026-11-14', portion: 'whole', comp: 'outside', initiated: 'employer', replDate: '', to: '', notes: 'Visitors today — asked not to take her day-off' });
+        s.exceptions.push({ id: 'x-helperb-1114', staffId: 's_b', type: 'rest_worked', date: '2026-11-14', portion: 'whole', comp: 'outside', initiated: 'employer', replDate: '', to: '', notes: 'Visitors today — asked not to take her day-off' });
       if (s.handbook && !(s.handbook.versions || []).length && !s.handbook.outline && (s.handbook.draft.sections || []).length)
         s.handbook.versions.push({ version: '1.0', publishedOn: '2026-11-13', sections: JSON.parse(JSON.stringify(s.handbook.draft.sections)), note: 'First version: household handbook text, with §11.5 completed and §15 Pet Care and §16 Driver added' });
       s.audit = s.audit || [];
@@ -244,6 +244,14 @@
     if (done < 19) {
       MHM.Health.ensurePeople(s);
       s.decisions = 19;
+    }
+    // decisions 20 (23 Dec 2026): short task names, descriptions, training and steps in the Task Library (nothing already typed is replaced)
+    if (done < 20) {
+      const seedNames = {}; MHM.Seed.create().tasks.forEach(t => { seedNames[t.id] = t.name; });
+      s.tasks.forEach(t => MHM.TaskDetails.fill(t, MHM.TaskDetails.DETAILS[t.name] ? t.name : seedNames[t.id]));
+      s.audit = s.audit || [];
+      s.audit.unshift({ at: new Date().toISOString(), user: 'Owner', action: 'Applied owner requests', detail: 'Tasks have a short name for the task screens, and a description, training and steps in the Task Library' });
+      s.decisions = 20;
     }
     return s;
   }
@@ -407,12 +415,25 @@
     const sym = m ? ({ done: '✓', redo: '↻', partial: '½', not: '✕', skipped: '–', moved: '→' }[m.status] || '') : '';
     return `<button class="tick ${cls}" title="${m ? esc(MARK_STATUS[m.status]) : 'Mark done'}" data-act="tick" data-k="${esc(o.key)}" data-d="${o.date}">${sym}</button>`;
   }
+  // ---------- short task names (23 Dec 2026): screens show the short name; the description opens on click ----------
+  const TD = MHM.TaskDetails, tShort = t => TD.shortOf(t);
+  /** The short name of a scheduled task; cooking tasks add the main dish of the day. */
+  function occShort(o) {
+    const t = o.templateId && state.tasks.find(x => x.id === o.templateId);
+    if (!t) return o.name;
+    if (/^Cook simple meal for staff/.test(o.name)) return 'Cook for staff' + (t.mealSlot ? ' (' + t.mealSlot + ')' : '');
+    const dish = o.menu ? o.menu.replace(/\s*\([^)]*\)/g, '').split(/,\s+/)[0] : '';
+    return tShort(t) + (dish ? ': ' + dish : '');
+  }
+  /** Names of the skills a task needs (from the Training matrix). */
+  const skillNames = t => { const all = F4.skillsOf(state); return (t.skills || []).map(id => all.find(k => k.id === id)).filter(Boolean).map(k => k.name.replace(' (lead area)', '')); };
+  const taskHit = (t, q) => !q || [t.name, tShort(t), t.desc, t.training].join(' ').toLowerCase().includes(q);
   function occLine(o, sid, opts) {
     const role = o.mainId === sid ? '<span class="tag main">MAIN</span>' : `<span class="tag assist">ASSIST</span>`;
     const end = o.mainId === sid ? o.end : (o.start != null ? o.start + o.assistMinutes : null);
     const warn = o.flags.some(f => ['conflict', 'unplaced', 'noAssistant'].includes(f)) ? ' <span class="chip warn">⚠</span>' : '';
     return `<div class="li">${opts && opts.noTick ? '' : tickBtn(o)}<span class="time">${fmtT(o.start)}–${fmtT(end)}</span>
-      <span class="grow"><span class="clickable name" data-act="occ" data-k="${esc(o.key)}" data-d="${o.date}"><span class="dot" style="background:${cat(o.categoryId).color}"></span> ${o.recipeId ? '📖 ' : ''}${esc(o.name)}</span>${warn}</span>
+      <span class="grow"><span class="clickable name" title="${esc(o.name)}" data-act="occ" data-k="${esc(o.key)}" data-d="${o.date}"><span class="dot" style="background:${cat(o.categoryId).color}"></span> ${o.recipeId ? '📖 ' : ''}${esc(occShort(o))}</span>${warn}</span>
       <span class="row nowrap">${role}<span class="tag ${o.difficulty}">${o.difficulty}</span><span class="tag badge">${o.badge}</span></span></div>`;
   }
   function staffTasks(r, d, sid) {
@@ -495,7 +516,7 @@
     }
     Object.entries(state.marks).filter(([, m]) => m.status === 'redo' && m.date >= U.addDays(d, -14)).forEach(([k, m]) => {
       const o = findOcc(k, m.date);
-      if (o) items.push(`<div class="li"><span class="chip warn">Needs redo</span><span class="grow clickable" data-act="occ" data-k="${esc(k)}" data-d="${m.date}">${esc(o.name)} — ${fmtDS(m.date)} (${esc((m.doneBy || []).map(sName).join(', '))})</span></div>`);
+      if (o) items.push(`<div class="li"><span class="chip warn">Needs redo</span><span class="grow clickable" data-act="occ" data-k="${esc(k)}" data-d="${m.date}">${esc(occShort(o))} — ${fmtDS(m.date)} (${esc((m.doneBy || []).map(sName).join(', '))})</span></div>`);
     });
     const nh = noHelperDays(d, 14);
     if (nh.length) items.unshift(`<div class="li"><span class="chip bad">No helper</span><span class="grow">No helper is available on ${nh.map(fmtDS).join(', ')}. That's allowed, but the family needs to adjust (cooking, the children, essentials).</span><button class="btn sm" data-act="nav" data-v="attendance">See who's off</button></div>`);
@@ -529,7 +550,7 @@
     }));
     const r = getWeek(d);
     r.occurrences.filter(o => o.date === d && !o.skipped && o.flags.some(f => ['conflict', 'unassigned', 'noAssistant', 'unplaced'].includes(f))).forEach(o => {
-      items.push(`<div class="li"><span class="chip warn">Schedule</span><span class="grow clickable" data-act="occ" data-k="${esc(o.key)}" data-d="${d}">${esc(o.name)} — ${esc(o.flags.filter(f => FLAG_TEXT[f] && ['conflict', 'unassigned', 'noAssistant', 'unplaced'].includes(f)).map(f => FLAG_TEXT[f]).join(' '))}</span></div>`);
+      items.push(`<div class="li"><span class="chip warn">Schedule</span><span class="grow clickable" data-act="occ" data-k="${esc(o.key)}" data-d="${d}">${esc(occShort(o))} — ${esc(o.flags.filter(f => FLAG_TEXT[f] && ['conflict', 'unassigned', 'noAssistant', 'unplaced'].includes(f)).map(f => FLAG_TEXT[f]).join(' '))}</span></div>`);
     });
     return `<div class="card"><h2>Needs attention</h2><div class="list">${items.join('') || '<div class="empty">All clear.</div>'}</div></div>`;
   }
@@ -609,7 +630,7 @@
         const conflict = c.o.flags.includes('conflict');
         return `<div class="tl-card${c.isMain ? '' : ' assist'}${conflict ? ' conflict' : ''}${m && m.status === 'done' ? ' done' : ''}" style="--c:${cat(c.o.categoryId).color};top:${(c.s - T0) * PX}px;height:${h}px;left:${4 + indent * 14}px"
           data-act="occ" data-k="${esc(c.o.key)}" data-d="${d}" title="${esc(c.o.name)}">
-          <b>${m ? (m.status === 'done' ? '✓ ' : '• ') : ''}${c.o.recipeId ? '📖 ' : ''}${esc(c.o.name)}</b><div class="meta">${fmtT(c.s)}–${fmtT(c.e)} · ${c.e - c.s}m · ${c.o.difficulty} · ${c.o.badge} · ${c.isMain ? 'MAIN' : 'ASSIST'}${c.isMain && c.o.assistId ? ' + ' + esc(sName(c.o.assistId)) : ''}${!c.isMain ? ' with ' + esc(sName(c.o.mainId)) : ''}${c.o.handbookRef ? ' · ' + esc(c.o.handbookRef) : ''}</div></div>`;
+          <b>${m ? (m.status === 'done' ? '✓ ' : '• ') : ''}${c.o.recipeId ? '📖 ' : ''}${esc(occShort(c.o))}</b><div class="meta">${fmtT(c.s)}–${fmtT(c.e)} · ${c.e - c.s}m · ${c.o.difficulty} · ${c.o.badge} · ${c.isMain ? 'MAIN' : 'ASSIST'}${c.isMain && c.o.assistId ? ' + ' + esc(sName(c.o.assistId)) : ''}${!c.isMain ? ' with ' + esc(sName(c.o.mainId)) : ''}${c.o.handbookRef ? ' · ' + esc(c.o.handbookRef) : ''}</div></div>`;
       }).join('');
       return `<div class="tl-col${st.working ? '' : ' off'}" style="height:${H}px">
         ${hours.map(m => `<div class="tl-hour" style="top:${(m - T0) * PX}px"></div>`).join('')}
@@ -635,9 +656,9 @@
       ${d < todayStr() && state.history[d] ? '<div class="alert info">🔒 Past day — this schedule is a permanent record. Use "Done by" when marking to record who actually did a task.</div>' : ''}
       ${r.notes[d].map(n => `<div class="alert warn">⚠ ${esc(n)}</div>`).join('')}
       ${!E.isSchoolDay(state, d) && occ.some(o => o.flags.includes('checkChildren')) ? '<div class="alert warn">⚠ Weekend: before mopping or dusting, check that the children are out of the area.</div>' : ''}
-      ${loose.length ? `<div class="alert bad"><div><b>Not placed:</b> ${loose.map(o => `<span class="clickable" data-act="occ" data-k="${esc(o.key)}" data-d="${d}">${esc(o.name)}</span>${o.whyNot ? ` <span class="small">— ${esc(o.whyNot)}</span>` : ''}`).join(' · ')}</div></div>` : ''}
-      ${(() => { const moved = occ.filter(o => !o.skipped && o.start != null && o.whyNot); return moved.length ? `<div class="alert warn"><div><b>Placed outside their time window:</b> ${moved.map(o => `<span class="clickable" data-act="occ" data-k="${esc(o.key)}" data-d="${d}">${esc(o.name)}</span> <span class="small">— ${esc(o.whyNot)}</span>`).join('<br>')}</div></div>` : ''; })()}
-      ${skipped.length ? `<div class="alert info"><div><b>Skipped:</b> ${skipped.map(o => `<span class="clickable" data-act="occ" data-k="${esc(o.key)}" data-d="${d}">${esc(o.name)}</span>${o.skipReason ? ' (' + esc(o.skipReason) + ')' : ''}`).join(' · ')}</div></div>` : ''}
+      ${loose.length ? `<div class="alert bad"><div><b>Not placed:</b> ${loose.map(o => `<span class="clickable" data-act="occ" data-k="${esc(o.key)}" data-d="${d}">${esc(occShort(o))}</span>${o.whyNot ? ` <span class="small">— ${esc(o.whyNot)}</span>` : ''}`).join(' · ')}</div></div>` : ''}
+      ${(() => { const moved = occ.filter(o => !o.skipped && o.start != null && o.whyNot); return moved.length ? `<div class="alert warn"><div><b>Placed outside their time window:</b> ${moved.map(o => `<span class="clickable" data-act="occ" data-k="${esc(o.key)}" data-d="${d}">${esc(occShort(o))}</span> <span class="small">— ${esc(o.whyNot)}</span>`).join('<br>')}</div></div>` : ''; })()}
+      ${skipped.length ? `<div class="alert info"><div><b>Skipped:</b> ${skipped.map(o => `<span class="clickable" data-act="occ" data-k="${esc(o.key)}" data-d="${d}">${esc(occShort(o))}</span>${o.skipReason ? ' (' + esc(o.skipReason) + ')' : ''}`).join(' · ')}</div></div>` : ''}
       ${(ui.dayMode || 'timeline') === 'list' ? managerList(d, r) : `<div class="card flush"><div class="tl-wrap"><div class="timeline" style="grid-template-columns:52px repeat(${cols.length},minmax(190px,1fr))">
       <div class="tl-colhead"></div>${heads}
       <div class="tl-ruler" style="height:${H}px">${hours.map(m => `<span style="top:${(m - T0) * PX}px">${fmtT(m)}</span>`).join('')}</div>${colHtml}
@@ -673,13 +694,13 @@
     const { cols, rows, list } = managerGrid(d, r), skipped = r.occurrences.filter(o => o.date === d && o.skipped);
     const off = state.staff.filter(s => E.isActive(s, d) && !cols.includes(s));
     const item = (x, s) => { const warn = x.o.flags.some(f => ['conflict', 'unplaced', 'noAssistant'].includes(f));
-      return `<div class="mg-item${warn ? ' warn' : ''}">${x.role === 'MAIN' || !x.role ? tickBtn(x.o) : '<span class="tick-sp"></span>'}<span>${x.role ? `<b class="mg-role ${x.role === 'MAIN' ? 'main' : 'assist'}">${x.role}:</b> ` : ''}<span class="clickable" data-act="occ" data-k="${esc(x.o.key)}" data-d="${d}">${x.o.recipeId ? '📖 ' : ''}${esc(x.o.name)}</span>
+      return `<div class="mg-item${warn ? ' warn' : ''}">${x.role === 'MAIN' || !x.role ? tickBtn(x.o) : '<span class="tick-sp"></span>'}<span>${x.role ? `<b class="mg-role ${x.role === 'MAIN' ? 'main' : 'assist'}">${x.role}:</b> ` : ''}<span class="clickable" title="${esc(x.o.name)}" data-act="occ" data-k="${esc(x.o.key)}" data-d="${d}">${x.o.recipeId ? '📖 ' : ''}${esc(occShort(x.o))}</span>
         <span class="muted small">until ${fmtT(x.end)}${x.role === 'MAIN' ? ' · with ' + esc(sName(x.o.assistId)) : x.role === 'ASSISTING' ? ' · with ' + esc(sName(x.o.mainId)) : ''}</span>${warn ? ' <span class="chip warn">⚠</span>' : ''}</span></div>`; };
     return `<div class="card" style="margin-bottom:12px"><div class="row">${cols.map(s => `<span class="chip ok">${esc(s.nickname || s.fullName)} · ${esc(r.status[d][s.id].label)} · ${list.filter(o => o.mainId === s.id).length} tasks</span>`).join('')}
       ${off.map(s => `<span class="chip">${esc(s.nickname || s.fullName)} · ${esc(r.status[d][s.id].label)}</span>`).join('')}</div></div>
       <div class="card flush scroll-x"><table class="t mgr"><tr><th style="width:64px">Time</th>${cols.map(s => `<th>${esc(s.nickname || s.fullName)}<div class="small muted" style="font-weight:400">${s.role === 'driver' ? 'Driver' : 'Helper'}</div></th>`).join('')}</tr>
       ${rows.map(x => `<tr><td class="nowrap"><b>${x.t === 9999 ? '—' : fmtT(x.t)}</b></td>${x.cells.map((c, i) => x.skip[i] ? '' : `<td${x.span[i] > 1 ? ` rowspan="${x.span[i]}" class="mg-busy"` : c.length ? ' class="mg-busy"' : ' class="mg-free"'}>${c.map(it => item(it, cols[i])).join('')}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length + 1}" class="empty">No tasks.</td></tr>`}</table></div>
-      ${skipped.length ? `<p class="small muted">Not scheduled today: ${skipped.map(o => esc(o.name) + (o.skipReason ? ' (' + esc(o.skipReason) + ')' : '')).join(' · ')}</p>` : ''}
+      ${skipped.length ? `<p class="small muted">Not scheduled today: ${skipped.map(o => esc(occShort(o)) + (o.skipReason ? ' (' + esc(o.skipReason) + ')' : '')).join(' · ')}</p>` : ''}
       <p class="small muted">${list.length} tasks. Each row is a start time. MAIN / ASSISTING shows who leads a two-person task. Tick to mark done (on the main person's entry); click a task to change who does it.</p>`;
   }
   function printManager(d) {
@@ -689,8 +710,8 @@
       <div class="who">${whoLine(r, d).map(esc).join(' &nbsp;·&nbsp; ')}</div>
       ${r.notes[d].map(n => `<div class="note">⚠ ${esc(n)}</div>`).join('')}
       <table class="mgr"><thead><tr><th style="width:44px">Time</th>${cols.map(s => `<th>${esc((s.nickname || s.fullName).toUpperCase())}</th>`).join('')}</tr></thead>
-      <tbody>${rows.map(x => `<tr><td class="nowrap"><b>${x.t === 9999 ? '—' : fmtT(x.t)}</b></td>${x.cells.map((c, i) => x.skip[i] ? '' : `<td${x.span[i] > 1 ? ` rowspan="${x.span[i]}"` : ''} class="${c.length ? 'mg-busy' : 'mg-free'}">${c.map(it => `<div class="mg-p">☐ ${it.role ? `<b>${it.role}:</b> ` : ''}${esc(it.o.name)} <span class="mg-end">(until ${fmtT(it.end)})</span></div>`).join('')}</td>`).join('')}</tr>`).join('')}</tbody></table>
-      ${skipped.length ? `<div class="who" style="margin-top:6px"><b>Not scheduled today:</b> ${skipped.map(o => esc(o.name) + (o.skipReason ? ' (' + esc(o.skipReason) + ')' : '')).join(' · ')}</div>` : ''}
+      <tbody>${rows.map(x => `<tr><td class="nowrap"><b>${x.t === 9999 ? '—' : fmtT(x.t)}</b></td>${x.cells.map((c, i) => x.skip[i] ? '' : `<td${x.span[i] > 1 ? ` rowspan="${x.span[i]}"` : ''} class="${c.length ? 'mg-busy' : 'mg-free'}">${c.map(it => `<div class="mg-p">☐ ${it.role ? `<b>${it.role}:</b> ` : ''}${esc(occShort(it.o))} <span class="mg-end">(until ${fmtT(it.end)})</span></div>`).join('')}</td>`).join('')}</tr>`).join('')}</tbody></table>
+      ${skipped.length ? `<div class="who" style="margin-top:6px"><b>Not scheduled today:</b> ${skipped.map(o => esc(occShort(o)) + (o.skipReason ? ' (' + esc(o.skipReason) + ')' : '')).join(' · ')}</div>` : ''}
       <div class="sig"><div>Checked by</div><div>Date / time</div></div></div>`;
     setPage('portrait', "Manager's daily task list · " + fmtDL(d)); document.getElementById('print-root').innerHTML = html; printPreview();
   }
@@ -715,7 +736,7 @@
       return `<td class="clickable ${d === today ? 'today' : ''}" data-act="goto-day" data-d="${d}">
         <div><b>${x.tasks}</b> tasks · ${x.min} min</div><div class="small muted">${num(x.pts)} pts · ${x.heavy} heavy</div>
         ${st.half ? `<span class="chip warn">${esc(st.label)}</span>` : ''}${conflicts ? `<span class="chip warn">⚠ ${conflicts}</span>` : ''}
-        ${periodic.length ? `<ul class="wk-list">${periodic.map(o => `<li class="small"><span class="tag badge">${o.badge}</span> ${esc(o.name)}${o.assistId === s.id ? ' <span class="muted">(assist)</span>' : ''}</li>`).join('')}</ul>` : ''}</td>`;
+        ${periodic.length ? `<ul class="wk-list">${periodic.map(o => `<li class="small"><span class="tag badge">${o.badge}</span> ${esc(occShort(o))}${o.assistId === s.id ? ' <span class="muted">(assist)</span>' : ''}</li>`).join('')}</ul>` : ''}</td>`;
     }).join('')}</tr>`).join('');
     return `<div class="head"><h1>7-day schedule</h1>
       <div class="row"><button class="btn icon" data-act="day-shift" data-n="-7" aria-label="Previous week">◀</button><span class="sub">${fmtD(r.days[0])} – ${fmtD(r.days[6])}</span>
@@ -820,19 +841,30 @@
   }
 
   // ---------- Task library ----------
+  /** Task Library › Details: names, frequency, training and skills, description and steps of each task. */
+  function taskDetailRows(ts, print) {
+    return ts.map(t => { const sk = skillNames(t);
+      const nm = `<b>${esc(tShort(t))}</b>`, st = `${onHold(t) ? (print ? ' [on hold]' : ' <span class="chip warn">On hold</span>') : ''}${!t.active ? (print ? ' [inactive]' : ' <span class="chip">inactive</span>') : ''}`;
+      return `<tr class="${t.active && !onHold(t) ? '' : 'inactive'}"><td>${print ? nm : `<span class="clickable" data-act="task-edit" data-id="${t.id}" title="Open to edit">${nm}</span>`}${st}</td>
+        <td>${esc(t.name)}</td><td>${esc(E.freqLabel(t.freq))}</td>
+        <td>${sk.length ? esc(sk.join(', ')) : ''}${t.training ? `<div class="${print ? '' : 'small muted'}">${esc(t.training)}</div>` : sk.length ? '' : '—'}</td>
+        <td>${esc(t.desc) || '—'}</td><td>${t.instructions.length ? `<ol class="td-steps">${t.instructions.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : '—'}</td></tr>`; }).join('');
+  }
+  const TD_HEAD = '<tr><th class="td-short">Short name</th><th class="td-long">Long name</th><th class="td-freq">Frequency</th><th class="td-skill">Training and skills</th><th class="td-desc">Description</th><th class="td-steps-h">Steps</th></tr>';
   function vTasks() {
     const S = state.settings, loads = E.categoryLoads(state);
     const q = ui.taskQ.toLowerCase();
     const cats = state.categories.filter(c => !ui.taskCat || c.id === ui.taskCat);
     const fq = ui.taskFreq || '', pr = ui.taskPri || '';
     const keep = t => (!fq || t.freq.type === fq) && (!pr || (pr === 'hold' ? onHold(t) : t.priority === pr)) && (ui.showInactive || t.active || pr === 'hold');
-    const shown = []; // categories in the list, for the jump buttons
+    const shown = [], details = (ui.taskView || 'details') === 'details'; // categories in the list, for the jump buttons
     const rows = cats.map(c => {
-      const ts = state.tasks.filter(t => t.categoryId === c.id && keep(t) && (!q || t.name.toLowerCase().includes(q)));
+      const ts = state.tasks.filter(t => t.categoryId === c.id && keep(t) && taskHit(t, q));
       if (!ts.length) return '';
       shown.push([c, ts.length]);
+      if (details) return `<tr class="group" data-cat="${c.id}"><td colspan="6"><span class="dot" style="background:${c.color}"></span> ${esc(c.name)} <span class="muted small" style="font-weight:400">· ${ts.length} tasks</span></td></tr>` + taskDetailRows(ts);
       return `<tr class="group" data-cat="${c.id}"><td class="tm-task"><span class="dot" style="background:${c.color}"></span> ${esc(c.name)} <span class="muted small" style="font-weight:400">· ${ts.length} tasks · ${num(loads[c.id])} pts/week</span></td><td colspan="7"></td></tr>` +
-        ts.map(t => `<tr class="${t.active && !onHold(t) ? '' : 'inactive'}"><td class="tm-task"><span class="clickable" data-act="task-edit" data-id="${t.id}">${esc(t.name)}</span>
+        ts.map(t => `<tr class="${t.active && !onHold(t) ? '' : 'inactive'}"><td class="tm-task"><span class="clickable" data-act="task-edit" data-id="${t.id}" title="${esc(t.name)}">${esc(tShort(t))}</span>
             <div class="small muted">${t.instructions.length ? t.instructions.length + ' steps' : ''}${(t.constraints || []).length ? (t.instructions.length ? ' · ' : '') + (t.constraints || []).map(x => `<span title="${esc(CONS_ICON[x][1])}">${CONS_ICON[x][0]}</span>`).join(' ') : ''}${t.driverOnly ? ' <span title="Driver only (driving)">🚘</span>' : ''}${t.startAt ? ` <span title="Starts at a set time">⏰ ${esc(t.startAt)}</span>` : ''}</div>
             ${onHold(t) ? `<span class="chip warn">On hold${t.holdUntil ? ' until ' + fmtDS(t.holdUntil) : ''}</span>` : ''}${!t.active ? ' <span class="chip">inactive</span>' : ''}</td>
           <td>${freqSelect(t)}</td>
@@ -848,6 +880,7 @@
     const held = state.tasks.filter(onHold).length;
     return `<div class="head"><h1>Task Library</h1><span class="sub">${state.tasks.filter(t => t.active && !onHold(t)).length} active chores${held ? ' · ' + held + ' on hold' : ''} · minutes and difficulty are starting estimates</span><span class="spacer"></span>
       <button class="btn primary" data-act="task-new">+ Add task</button></div>
+      <div class="tabs">${[['details', 'Task details'], ['sched', 'Schedule settings']].map(([v, l]) => `<button class="${(details ? 'details' : 'sched') === v ? 'on' : ''}" data-act="task-view" data-v="${v}">${l}</button>`).join('')}</div>
       <div class="row" style="margin-bottom:12px"><select class="inp" style="width:auto" data-change="task-cat" aria-label="Category">${opt('', 'All categories', ui.taskCat)}${state.categories.map(c => opt(c.id, c.name, ui.taskCat)).join('')}</select>
       <select class="inp" style="width:auto" data-change="task-freqf" aria-label="Frequency">${opt('', 'All frequencies', fq)}${[['daily', 'Daily'], ['schoolDays', 'School days'], ['eod', 'Every other day'], ['perWeek', 'Times a week'], ['weekly', 'Weekly'], ['biweekly', 'Every 2 weeks'], ['monthly', 'Monthly'], ['months', 'Every 3–6 months'], ['yearly', 'Yearly'], ['asNeeded', 'As needed']].map(([v, l]) => opt(v, l, fq)).join('')}</select>
       <select class="inp" style="width:auto" data-change="task-prif" aria-label="Priority">${opt('', 'All priorities', pr)}${opt('essential', 'Essential', pr)}${opt('standard', 'Standard', pr)}${opt('canMove', 'Can move', pr)}${opt('hold', 'On hold', pr)}</select>
@@ -855,29 +888,31 @@
       <label class="checks"><label><input type="checkbox" data-change="task-inactive" ${ui.showInactive ? 'checked' : ''}> Show inactive</label></label>
       ${fq || pr || ui.taskCat || ui.taskQ ? '<button class="btn sm" data-act="task-filters-clear">Clear filters</button>' : ''}
       <span class="spacer" style="flex:1"></span><button class="btn" data-act="task-print">🖨 Print this list</button></div>
-      <div class="small muted" style="margin:-6px 0 10px">👶 children not in area · 🔇 quiet hours · 🚶 low traffic · 🪜 ladder · 🚘 driver only (driving) · ⏰ set start time</div>
+      <div class="small muted" style="margin:-6px 0 10px">${details ? 'Click a short name to edit the task. The short name is what the task screens show; the description opens when a task is clicked there.' : '👶 children not in area · 🔇 quiet hours · 🚶 low traffic · 🪜 ladder · 🚘 driver only (driving) · ⏰ set start time'}</div>
       ${shown.length ? `<div class="tm-jump"><span class="small muted">${shown.reduce((a, x) => a + x[1], 0)} tasks in ${shown.length} ${shown.length === 1 ? 'category' : 'categories'} — scroll inside the list, or jump to:</span>
         ${shown.map(([c, n]) => `<button class="btn sm" data-act="task-jump" data-cat="${c.id}"><span class="dot" style="background:${c.color}"></span> ${esc(c.name)} (${n})</button>`).join('')}</div>` : ''}
-      <div class="card flush tm-freeze"><table class="t tm"><thead><tr><th class="tm-task">Task</th><th>Frequency</th><th>Window<div class="tm-sub">from / to · minutes</div></th><th>Priority<div class="tm-sub">difficulty</div></th><th>Who<div class="tm-sub">assist</div></th><th>Ref</th><th></th><th></th></tr></thead>
-        <tbody>${rows || '<tr><td class="tm-task empty">No tasks match these filters.</td><td colspan="7"></td></tr>'}</tbody></table></div>`;
+      ${details ? `<div class="card flush tm-freeze"><table class="t td-tbl"><thead>${TD_HEAD}</thead><tbody>${rows || '<tr><td colspan="6" class="empty">No tasks match these filters.</td></tr>'}</tbody></table></div>` : `<div class="card flush tm-freeze"><table class="t tm"><thead><tr><th class="tm-task">Task</th><th>Frequency</th><th>Window<div class="tm-sub">from / to · minutes</div></th><th>Priority<div class="tm-sub">difficulty</div></th><th>Who<div class="tm-sub">assist</div></th><th>Ref</th><th></th><th></th></tr></thead>
+        <tbody>${rows || '<tr><td class="tm-task empty">No tasks match these filters.</td><td colspan="7"></td></tr>'}</tbody></table></div>`}`;
   }
   const onHold = t => !!t.onHold && (!t.holdUntil || t.holdUntil >= todayStr());
   /** Print the Task Library exactly as filtered on screen (landscape). */
   function printTasks() {
     const q = (ui.taskQ || '').toLowerCase(), fq = ui.taskFreq || '', pr = ui.taskPri || '';
-    const keep = t => (!fq || t.freq.type === fq) && (!pr || (pr === 'hold' ? onHold(t) : t.priority === pr)) && (ui.showInactive || t.active || pr === 'hold') && (!q || t.name.toLowerCase().includes(q));
+    const keep = t => (!fq || t.freq.type === fq) && (!pr || (pr === 'hold' ? onHold(t) : t.priority === pr)) && (ui.showInactive || t.active || pr === 'hold') && taskHit(t, q);
     const cats = state.categories.filter(c => !ui.taskCat || c.id === ui.taskCat);
     const filters = [ui.taskCat ? cat(ui.taskCat).name : '', fq ? ({ daily: 'Daily', schoolDays: 'School days', eod: 'Every other day', perWeek: 'Times a week', weekly: 'Weekly', biweekly: 'Every 2 weeks', monthly: 'Monthly', months: 'Every 3–6 months', yearly: 'Yearly', asNeeded: 'As needed' }[fq]) : '',
       pr ? ({ essential: 'Essential', standard: 'Standard', canMove: 'Can move', hold: 'On hold' }[pr]) : '', q ? '"' + ui.taskQ + '"' : '', ui.showInactive ? 'incl. inactive' : ''].filter(Boolean);
     const who = t => { const a = t.assign; if (!a || !a.staffId) return 'Rotation'; return (a.mode === 'fixed' ? 'Fixed: ' : 'Until ' + fmtDS(a.until) + ': ') + sName(a.staffId); };
+    const details = (ui.taskView || 'details') === 'details';
     let n = 0;
     const body = cats.map(c => { const ts = state.tasks.filter(t => t.categoryId === c.id && keep(t)); n += ts.length; if (!ts.length) return '';
-      return `<tr class="fixed"><td colspan="10"><b>${esc(c.name)}</b> (${ts.length})</td></tr>` + ts.map(t => `<tr><td>${esc(t.name)}${onHold(t) ? ' [on hold]' : ''}${!t.active ? ' [inactive]' : ''}</td><td>${esc(E.freqLabel(t.freq))}</td><td class="nowrap">${t.window[0]}–${t.window[1]}</td><td>${t.minutes}</td>
+      if (details) return `<tr class="fixed keep"><td colspan="6"><b>${esc(c.name)}</b> (${ts.length})</td></tr>` + taskDetailRows(ts, true);
+      return `<tr class="fixed keep"><td colspan="10"><b>${esc(c.name)}</b> (${ts.length})</td></tr>` + ts.map(t => `<tr><td>${esc(tShort(t))}${onHold(t) ? ' [on hold]' : ''}${!t.active ? ' [inactive]' : ''}</td><td>${esc(E.freqLabel(t.freq))}</td><td class="nowrap">${t.window[0]}–${t.window[1]}</td><td>${t.minutes}</td>
         <td>${t.difficulty === 'H' ? 'Heavy' : 'Light'}</td><td>${{ none: '—', optional: 'Optional', required: 'Required' }[t.assistMode]}</td><td>${{ essential: 'Essential', standard: 'Standard', canMove: 'Can move' }[t.priority]}</td><td>${esc(who(t))}</td><td>${esc((t.constraints || []).map(x => CONS_ICON[x][1]).join('; '))}</td><td class="nowrap">${esc(t.handbookRef)}</td></tr>`).join(''); }).join('');
     if (!n) { toast('No tasks match these filters.'); return; }
     const html = `<div class="pg tasks"><h1><span>${esc(state.settings.householdName.toUpperCase())} — TASK LIST</span><span>${fmtD(todayStr())}</span></h1>
       <div class="who"><b>Filters:</b> ${esc(filters.join(' · ') || 'all active tasks')} · ${n} tasks</div>
-      <table><thead><tr><th>Task</th><th>Frequency</th><th>Window</th><th>Min</th><th>Difficulty</th><th>Assist</th><th>Priority</th><th>Who</th><th>Rules</th><th>Ref</th></tr></thead><tbody>${body}</tbody></table></div>`;
+      <table${details ? ' class="td-tbl"' : ''}><thead>${details ? TD_HEAD : '<tr><th>Task</th><th>Frequency</th><th>Window</th><th>Min</th><th>Difficulty</th><th>Assist</th><th>Priority</th><th>Who</th><th>Rules</th><th>Ref</th></tr>'}</thead><tbody>${body}</tbody></table></div>`;
     setPage('landscape', 'Task list' + (filters.length ? ' · ' + filters.join(' · ') : '')); document.getElementById('print-root').innerHTML = html; printPreview();
   }
   // inline frequency choice in the Task Library list (fixed days / weekdays stay as "custom" — edit them in the task form)
@@ -917,7 +952,9 @@
     const t = id ? state.tasks.find(x => x.id === id) : { id: '', name: '', categoryId: 'kitchen', areaIds: [], freq: { type: 'weekly', day: null }, preferredDays: [], window: ['08:00', '16:00'], minutes: 30, difficulty: 'L', assistMode: 'optional', assistMinutes: 15, driverMayAssist: false, priority: 'standard', constraints: [], instructions: [], handbookRef: '', checklist: [], active: true };
     const f = t.freq;
     modal(id ? 'Edit task' : 'Add task', `<form data-form="task" class="form" id="task-form"><input type="hidden" name="id" value="${esc(t.id)}">
-      <label class="field full">Name<input name="name" required value="${esc(t.name)}"></label>
+      <label class="field">Short name (shown on the task screens)<input name="short" maxlength="40" value="${esc(t.short || '')}" placeholder="e.g., Mop floors"></label>
+      <label class="field">Long name<input name="name" required value="${esc(t.name)}"></label>
+      <label class="field full">Description (shown when the task is clicked)<textarea name="desc" rows="2" placeholder="What needs to be done, in one or two sentences">${esc(t.desc || '')}</textarea></label>
       <label class="field">Lead category<select name="categoryId">${state.categories.map(c => opt(c.id, c.name, t.categoryId)).join('')}</select></label>
       <label class="field">Priority<select name="priority">${opt('essential', 'Essential', t.priority)}${opt('standard', 'Standard', t.priority)}${opt('canMove', 'Can move', t.priority)}</select></label>
       <label class="field">Frequency<select name="ftype">${[['daily', 'Daily'], ['schoolDays', 'School days (Mon–Fri)'], ['eod', 'Every other day'], ['perWeek', 'X times per week'], ['weekly', 'Weekly'], ['biweekly', 'Every 2 weeks'], ['monthly', 'Monthly'], ['months', 'Every N months'], ['yearly', 'Yearly'], ['asNeeded', 'As needed (not scheduled)']].map(([v, l]) => opt(v, l, f.type)).join('')}</select></label>
@@ -945,7 +982,10 @@
       <label class="field">Handbook reference<input name="handbookRef" value="${esc(t.handbookRef)}" placeholder="§4.3"></label>
       <label class="field">Dish from the menu<select name="mealSlot">${opt('', '— not a cooking task —', t.mealSlot || '')}${E.MEAL_SLOTS.filter(x => !x.info).map(x => opt(x.id, x.label, t.mealSlot || '')).join('')}</select></label>
       <label class="field">Active<select name="active">${opt('1', 'Yes', t.active ? '1' : '0')}${opt('0', 'No', t.active ? '1' : '0')}</select></label>
-      <label class="field full">Instructions (one step per line — printed on the checklist)<textarea name="instructions">${esc(t.instructions.join('\n'))}</textarea></label>
+      <div class="field full">Skills needed (from Training › Skills matrix)<div class="checks">${F4.skillsOf(state).map(k => `<label><input type="checkbox" name="skills" value="${esc(k.id)}" ${(t.skills || []).includes(k.id) ? 'checked' : ''}>${esc(k.name.replace(' (lead area)', ''))}</label>`).join('')}</div></div>
+      <label class="field full">Training needed<input name="training" value="${esc(t.training || '')}" placeholder="e.g., How to use the washing machine"></label>
+      <label class="field full">Steps (one per line)<textarea name="instructions" rows="6">${esc(t.instructions.join('\n'))}</textarea></label>
+      <label class="field full small row"><input type="checkbox" name="stepsOnPrint" ${t.stepsOnPrint === false ? '' : 'checked'}> Print the steps on the daily checklist</label>
       <label class="field full">Checklist items (one per line)<textarea name="checklist">${esc((t.checklist || []).join('\n'))}</textarea></label></form>`,
       `${id ? '<button class="btn danger" data-act="task-del" data-id="' + id + '">Delete</button><span style="flex:1"></span>' : ''}<button class="btn" data-act="close">Cancel</button><button class="btn primary" type="submit" form="task-form">Save task</button>`, true);
   }
@@ -2469,7 +2509,7 @@
         .forEach(s => { const st = r.status[d][s.id]; items.push(`<div class="mi ${st.absence ? 'abs' : 'rest'}">${esc(sName(s.id))}: ${esc(st.label)}</div>`); });
       state.staff.filter(s => (!fs || s.id === fs) && r.status[d][s.id] && r.status[d][s.id].half).forEach(s => items.push(`<div class="mi abs">${esc(sName(s.id))}: ${esc(r.status[d][s.id].label)}</div>`));
       r.occurrences.filter(o => o.date === d && !o.skipped && isPeriodicBadge(o.badge) && (!fs || o.mainId === fs || o.assistId === fs) && (!fc || o.categoryId === fc))
-        .forEach(o => items.push(`<div class="mi"><span class="dot" style="background:${cat(o.categoryId).color}"></span> <span class="tag badge">${o.badge}</span> ${esc(o.name)}</div>`));
+        .forEach(o => items.push(`<div class="mi"><span class="dot" style="background:${cat(o.categoryId).color}"></span> <span class="tag badge">${o.badge}</span> ${esc(occShort(o))}</div>`));
       cells.push({ d, inMonth: d >= ms && d <= me, items });
     }
     return { ms, cells };
@@ -2512,7 +2552,7 @@
     const y = ui.year || +todayStr().slice(0, 4), months = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
     const row = (label, marks, extra) => `<tr><td>${label}${extra ? ` <span class="small muted">${extra}</span>` : ''}</td>${months.map(m => `<td class="yc">${marks[m] ? `<span class="ym">${marks[m] === true ? '●' : esc(marks[m])}</span>` : ''}</td>`).join('')}</tr>`;
     const tasks = state.tasks.filter(t => t.active && ['months', 'yearly'].includes(t.freq.type)).sort((a, b) => (cat(a.categoryId).sort || 0) - (cat(b.categoryId).sort || 0) || a.name.localeCompare(b.name));
-    const taskRows = tasks.map(t => { const mk = {}; E.monthsFor(t, y).forEach(m => { mk[m] = E.badge(t.freq); }); return row(`<span class="dot" style="background:${cat(t.categoryId).color}"></span> ${esc(t.name)}`, mk); }).join('');
+    const taskRows = tasks.map(t => { const mk = {}; E.monthsFor(t, y).forEach(m => { mk[m] = E.badge(t.freq); }); return row(`<span class="dot" style="background:${cat(t.categoryId).color}"></span> ${esc(tShort(t))}`, mk); }).join('');
     const vRows = (state.vehicles || []).map(v => {
       const reg = {}, ins = {}, pms = {};
       if (v.regMonth) reg[+v.regMonth] = 'Reg';
@@ -2715,7 +2755,7 @@
             <span class="small muted" id="ev-approve-count">${list.filter(t => ap.includes(t.id)).length} of ${list.length} approved</span></div>
           <div class="ev-tasks"><table class="t"><thead><tr><th style="width:28px"></th><th>Task</th><th>Area</th><th>How often</th><th style="text-align:right">Min</th><th>People</th></tr></thead><tbody>
           ${list.map(t => `<tr><td><input type="checkbox" name="approve" value="${t.id}" id="ap-${t.id}" data-change="ev-approve" ${ap.includes(t.id) ? 'checked' : ''}></td>
-            <td><label for="ap-${t.id}">${esc(t.name)}</label>${(t.constraints || []).length ? `<div class="small muted">${t.constraints.map(c => CONS_ICON[c] ? CONS_ICON[c][0] + ' ' + CONS_ICON[c][1].toLowerCase() : '').filter(Boolean).join(' · ')}</div>` : ''}</td>
+            <td><label for="ap-${t.id}">${esc(tShort(t))}</label>${(t.constraints || []).length ? `<div class="small muted">${t.constraints.map(c => CONS_ICON[c] ? CONS_ICON[c][0] + ' ' + CONS_ICON[c][1].toLowerCase() : '').filter(Boolean).join(' · ')}</div>` : ''}</td>
             <td class="nowrap"><span class="dot" style="background:${cat(t.categoryId).color}"></span> ${esc(cat(t.categoryId).name)}</td><td class="nowrap">${esc(E.freqLabel(t.freq))}</td><td class="nowrap" style="text-align:right">${t.minutes}</td><td class="nowrap">${t.assistMode === 'required' ? '2' : '1'}</td></tr>`).join('')}
           </tbody></table></div>`; })()}</div>
       <label class="field full">Notes<input name="notes" value="${esc(e.notes || '')}" placeholder="e.g., Lola's birthday, 20 guests"></label>
@@ -3227,7 +3267,7 @@
     return `<div class="alert info" style="display:block"><b>Who was assigned on ${fmtDL(date)}?</b> ${w.fromRecord ? '<span class="chip">from the permanent record</span>' : '<span class="chip warn">from the current schedule (no stored record for this day)</span>'}
       <div style="margin-top:6px">${w.categoryId ? `${esc(cat(w.categoryId).name)} ${w.categoryId === 'driver' ? 'driver' : 'lead (custodian)'}: <b>${esc(w.leadId ? sName(w.leadId) : '—')}</b>` : ''}${w.appliance ? ` · item: ${esc(w.appliance.name)}` : ''}</div>
       <div class="small" style="margin-top:4px">Working that day: ${w.working.map(id => esc(sName(id))).join(', ') || '—'}</div>
-      <table class="t" style="margin-top:6px;background:#fff"><tr><th>Time</th><th>Task</th><th>Main</th><th>Assistant</th><th>Mark recorded</th></tr>${w.occurrences.map(o => `<tr><td class="nowrap">${fmtT(o.start)}</td><td>${esc(o.name)}${o.skipped ? ' <span class="chip">skipped' + (o.skipReason ? ': ' + esc(o.skipReason) : '') + '</span>' : ''}</td><td>${esc(sName(o.mainId))}</td><td>${o.assistId ? esc(sName(o.assistId)) : '—'}</td>
+      <table class="t" style="margin-top:6px;background:#fff"><tr><th>Time</th><th>Task</th><th>Main</th><th>Assistant</th><th>Mark recorded</th></tr>${w.occurrences.map(o => `<tr><td class="nowrap">${fmtT(o.start)}</td><td>${esc(occShort(o))}${o.skipped ? ' <span class="chip">skipped' + (o.skipReason ? ': ' + esc(o.skipReason) : '') + '</span>' : ''}</td><td>${esc(sName(o.mainId))}</td><td>${o.assistId ? esc(sName(o.assistId)) : '—'}</td>
         <td>${o.mark ? `<span class="chip ${o.mark.status === 'done' ? 'ok' : ['redo', 'partial'].includes(o.mark.status) ? 'warn' : 'bad'}">${esc(MARK_STATUS[o.mark.status])}</span>${o.mark.quality ? ' · ' + esc(o.mark.quality) : ''}${(o.mark.doneBy || []).length ? ' · done by ' + o.mark.doneBy.map(id => esc(sName(id))).join(', ') : ''}${o.mark.note ? `<div class="small muted">${esc(o.mark.note)}</div>` : ''}` : '<span class="muted">not marked</span>'}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">No matching tasks that day.</td></tr>'}</table></div>`;
   }
   const incTarget = i => ({ applianceId: i.applianceId || undefined, templateId: i.templateId || undefined, categoryId: i.categoryId || undefined });
@@ -3251,7 +3291,7 @@
     return `<div class="head"><h1>Accountability</h1><span class="sub">A clear, fair record instead of finger-pointing</span></div>
       <div class="tabs">${[['incidents', `Incidents (${incs.filter(i => i.status !== 'closed').length} open)`], ['appliances', `Appliances & equipment (${(state.appliances || []).length})`]].map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" data-act="acc-tab" data-v="${k}">${l}</button>`).join('')}</div>${body}`;
   }
-  const incLabel = i => { const a = i.applianceId && state.appliances.find(x => x.id === i.applianceId), t = i.templateId && state.tasks.find(x => x.id === i.templateId); return a ? a.name : t ? t.name : i.categoryId ? cat(i.categoryId).name + ' area' : '—'; };
+  const incLabel = i => { const a = i.applianceId && state.appliances.find(x => x.id === i.applianceId), t = i.templateId && state.tasks.find(x => x.id === i.templateId); return a ? a.name : t ? tShort(t) : i.categoryId ? cat(i.categoryId).name + ' area' : '—'; };
   function incidentModal(id) {
     const i = id ? state.incidents.find(x => x.id === id) : { type: 'broken', foundOn: todayStr(), happenedOn: '', applianceId: '', templateId: '', categoryId: '', description: '', photos: [], explanation: '', finding: '', action: '', cost: '', status: 'open' };
     const date = i.happenedOn || i.foundOn;
@@ -3259,7 +3299,7 @@
       <label class="field">Type<select name="type">${Object.entries(F4.INCIDENT_TYPES).map(([k, l]) => opt(k, l, i.type)).join('')}</select></label><label class="field">Status<select name="status">${opt('open', 'Open', i.status)}${opt('closed', 'Closed', i.status)}</select></label>
       <label class="field">Date found<input type="date" name="foundOn" value="${i.foundOn}" required data-change="inc-who"></label><label class="field">Date it happened (if known)<input type="date" name="happenedOn" value="${i.happenedOn}" data-change="inc-who"></label>
       <label class="field">Appliance / item<select name="applianceId" data-change="inc-who">${opt('', '—', i.applianceId)}${state.appliances.map(a => opt(a.id, a.name, i.applianceId)).join('')}</select></label>
-      <label class="field">Task<select name="templateId" data-change="inc-who">${opt('', '—', i.templateId)}${state.tasks.filter(t => t.active).map(t => opt(t.id, t.name, i.templateId)).join('')}</select></label>
+      <label class="field">Task<select name="templateId" data-change="inc-who">${opt('', '—', i.templateId)}${state.tasks.filter(t => t.active).map(t => opt(t.id, tShort(t), i.templateId)).join('')}</select></label>
       <label class="field">Or lead area<select name="categoryId" data-change="inc-who">${opt('', '—', i.categoryId)}${state.categories.map(c => opt(c.id, c.name, i.categoryId)).join('')}</select></label>
       <label class="field">Photos<input type="file" name="photos" accept="image/*" multiple></label>
       ${(i.photos || []).length ? `<div class="full row">${i.photos.map(p => `<img src="${p}" alt="" style="height:70px;border-radius:6px">`).join('')}</div>` : ''}
@@ -3364,7 +3404,7 @@
     }
     const staff = state.staff.filter(s => E.isActive(s, todayStr()));
     modal(id ? esc(l.title) : 'New lesson', `${!id ? `<div class="row" style="margin-bottom:10px"><span class="small">Start from:</span><select class="inp" style="width:auto" data-change="lesson-src">${opt('', '—')}<optgroup label="Recipes">${(state.recipes || []).map(r => opt('recipe:' + r.id, r.name, src)).join('')}</optgroup>
-        <optgroup label="Tasks with instructions">${state.tasks.filter(t => t.instructions.length).map(t => opt('task:' + t.id, t.name, src)).join('')}</optgroup><optgroup label="Handbook">${(latestHb() || state.handbook.draft).sections.map(s => opt('handbook:' + s.num, '§' + s.num + ' ' + s.title, src)).join('')}</optgroup></select></div>` : ''}
+        <optgroup label="Tasks with instructions">${state.tasks.filter(t => t.instructions.length).map(t => opt('task:' + t.id, tShort(t), src)).join('')}</optgroup><optgroup label="Handbook">${(latestHb() || state.handbook.draft).sections.map(s => opt('handbook:' + s.num, '§' + s.num + ' ' + s.title, src)).join('')}</optgroup></select></div>` : ''}
       <form data-form="lesson" class="form" id="lesson-form"><input type="hidden" name="id" value="${id || ''}"><input type="hidden" name="source" value="${esc(JSON.stringify(l.source || {}))}">
       <label class="field full">Title<input name="title" required value="${esc(l.title)}"></label><label class="field full">Objective<input name="objective" value="${esc(l.objective)}"></label>
       <label class="field full">Steps — one per line<textarea name="steps" style="min-height:120px">${esc(l.steps.join('\n'))}</textarea></label>
@@ -3520,7 +3560,8 @@
     const staff = state.staff.filter(s => E.isActive(s, o.date));
     const defDone = m.doneBy || [o.mainId, o.assistId].filter(Boolean);
     const c = cat(o.categoryId);
-    modal(esc(o.name), `<div class="row" style="margin-bottom:10px"><span class="chip"><span class="dot" style="background:${c.color}"></span>${esc(c.name)}</span><span class="tag badge">${o.badge}</span>
+    const sk = t ? skillNames(t) : [];
+    modal(esc(occShort(o)), `${t && t.desc ? `<p class="occ-desc">${esc(t.desc)}</p>` : ''}${o.name !== occShort(o) ? `<div class="small muted" style="margin-bottom:10px">${esc(o.name)}</div>` : ''}<div class="row" style="margin-bottom:10px"><span class="chip"><span class="dot" style="background:${c.color}"></span>${esc(c.name)}</span><span class="tag badge">${o.badge}</span>
         <span class="tag ${o.difficulty}">${o.difficulty === 'H' ? 'Heavy' : 'Light'}</span><span class="chip">${esc({ essential: 'Essential', standard: 'Standard', canMove: 'Can move' }[o.priority] || '')}</span>
         ${o.locked ? '<span class="chip info">🔒 Override</span>' : ''}${frozen ? '<span class="chip">Permanent record</span>' : ''}</div>
       <div class="grid g2"><div class="list">
@@ -3533,7 +3574,8 @@
         ${o.menu ? `<div class="li"><span class="grow">Menu</span>${o.recipeId ? `<span class="clickable" data-act="recipe" data-id="${o.recipeId}"><b>📖 ${esc(o.menu)}</b></span>` : esc(o.menu)}</div>` : ''}</div>
       <div>${o.whyNot ? `<div class="alert warn"><b>Why:</b> ${esc(o.whyNot)}</div>` : ''}${o.flags.filter(f => FLAG_TEXT[f]).map(f => `<div class="alert ${['conflict', 'unassigned', 'unplaced', 'noAssistant'].includes(f) ? 'warn' : 'info'}">${esc(FLAG_TEXT[f])}</div>`).join('')}
         ${o.overrideReason ? `<div class="alert info">Override reason: ${esc(o.overrideReason)}</div>` : ''}
-        ${t && t.instructions.length ? `<div class="section-title" style="margin-top:0">Instructions</div><ol class="small" style="margin:0;padding-left:18px">${t.instructions.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
+        ${t && t.instructions.length ? `<div class="section-title" style="margin-top:0">Steps</div><ol class="small" style="margin:0;padding-left:18px">${t.instructions.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
+        ${t && (sk.length || t.training) ? `<div class="small muted" style="margin-top:8px"><b>Training and skills:</b> ${esc([sk.join(', '), t.training].filter(Boolean).join(' · '))}</div>` : ''}
         ${o.notes ? `<div class="small">${esc(o.notes)}</div>` : ''}</div></div>
       <div class="section-title">Mark this task</div>
       <form data-form="mark" class="form" id="mark-form"><input type="hidden" name="key" value="${esc(key)}"><input type="hidden" name="date" value="${o.date}">
@@ -3661,7 +3703,7 @@
         let body = start();
         rows.forEach(r => {
           const c = r.cloneNode(true); body.appendChild(c);
-          if (used() > pageH && body.rows.length > 1) { body.removeChild(c); newPage(anc); body = start(); body.appendChild(c); }
+          if (used() > pageH && body.rows.length > 1) { body.removeChild(c); const h = body.rows.length > 1 && body.lastElementChild.classList.contains("keep") ? body.lastElementChild : null; if (h) body.removeChild(h); newPage(anc); body = start(); if (h) body.appendChild(h); body.appendChild(c); } // a group heading moves with its first row
           placed++;
         });
       };
@@ -3728,7 +3770,7 @@
           if (x.b) return `<tr class="fixed"><td></td><td>${x.b.start}–${x.b.end}</td><td colspan="5">${esc(x.b.name)}</td></tr>`;
           const o = x.o, isMain = o.mainId === s.id, t = state.tasks.find(y => y.id === o.templateId);
           const end = isMain ? o.end : o.start + o.assistMinutes;
-          return `<tr><td class="box">☐</td><td class="nowrap">${fmtT(o.start)}–${fmtT(end)}</td><td>${esc(o.name)}${t && t.instructions.length ? `<div class="steps">${t.instructions.map((y, i) => (i + 1) + '. ' + esc(y)).join(' ')}</div>` : ''}${o.notes ? `<div class="steps">${esc(o.notes)}</div>` : ''}</td>
+          return `<tr><td class="box">☐</td><td class="nowrap">${fmtT(o.start)}–${fmtT(end)}</td><td>${esc(o.name)}${t && t.instructions.length && t.stepsOnPrint !== false ? `<div class="steps">${t.instructions.map((y, i) => (i + 1) + '. ' + esc(y)).join(' ')}</div>` : ''}${o.notes ? `<div class="steps">${esc(o.notes)}</div>` : ''}</td>
             <td class="nowrap">${isMain ? '[MAIN]' + (o.assistId ? ' + ' + esc(sName(o.assistId)) : '') : '[ASSIST] with ' + esc(sName(o.mainId))}</td><td>${o.difficulty}</td><td>${o.badge}</td><td class="nowrap">${esc(o.handbookRef)}${o.recipeId ? ' · Recipe attached' : ''}</td></tr>`;
         }).join('')}</table>
         <div class="sig"><div>Done by</div><div>Checked by</div></div></div>
@@ -3744,7 +3786,7 @@
       <table class="wk"><thead><tr><th class="wk-staff">Staff</th>${r.days.map(d => `<th>${fmtDS(d)}${(() => { const ns = E.noSchoolOn(state, d), w = U.dow(d); return ns && w >= 1 && w <= 5 ? '<div class="wk-ns">' + (E.NO_SCHOOL[ns.reason] || E.NO_SCHOOL.other)[0] + ' ' + esc(ns.note ? ns.note.replace(/ \((regular holiday|special non-working day)\)$/, '') : (E.NO_SCHOOL[ns.reason] || E.NO_SCHOOL.other)[1]) + '</div>' : ''; })()}</th>`).join('')}</tr></thead>
       <tbody>${staff.map(s => `<tr><td class="wk-staff"><b>${esc(s.nickname || s.fullName)}</b></td>${r.days.map(d => {
         const st = r.status[d][s.id]; if (!st.working) return `<td><i>${esc(st.label)}</i></td>`;
-        const nonDaily = staffTasks(r, d, s.id).filter(o => !isRoutine(o)); return `<td>${nonDaily.length ? '' : '<i>No weekly or periodic tasks</i>'}<ul class="wk-list">${nonDaily.map(o => `<li><b>${fmtT(o.start)}</b> ${esc(o.name)}${o.mainId === s.id ? '' : ' (assist)'}</li>`).join('')}</ul></td>`;
+        const nonDaily = staffTasks(r, d, s.id).filter(o => !isRoutine(o)); return `<td>${nonDaily.length ? '' : '<i>No weekly or periodic tasks</i>'}<ul class="wk-list">${nonDaily.map(o => `<li><b>${fmtT(o.start)}</b> ${esc(occShort(o))}${o.mainId === s.id ? '' : ' (assist)'}</li>`).join('')}</ul></td>`;
       }).join('')}</tr>`).join('')}</tbody></table></div>`;
     setPage('landscape', 'Week schedule · ' + fmtD(r.days[0]) + ' – ' + fmtD(r.days[6])); document.getElementById('print-root').innerHTML = html; printPreview();
   }
@@ -3815,6 +3857,7 @@
     },
     'lead-ov-del': ds => { state.leadOverrides = state.leadOverrides.filter(o => o.id !== ds.id); commit('Removed lead override', ds.id); },
     'task-print': () => printTasks(),
+    'task-view': ds => { ui.taskView = ds.v; render(); },
     'ns-new': ds => noSchoolModal(ds.id, ds.d),
     'ns-del': ds => {
       const x = (state.noSchool || []).find(n => n.id === ds.id); if (!x || !confirm('Delete this no-school entry? Those days become school days again (past days are not changed).')) return;
@@ -4146,6 +4189,7 @@
         constraints: fd.getAll('cons'), areaIds: fd.getAll('areas'), eligible: fd.get('categoryId') === 'driver' ? 'driver' : 'helpers',
         handbookRef: fd.get('handbookRef'), active: fd.get('active') === '1', mealSlot: fd.get('mealSlot') || '',
         assign: amode === 'rotation' ? null : { mode: amode, staffId: fd.get('astaff'), from: amode === 'manual' ? fd.get('afrom') : '', until: amode === 'manual' ? fd.get('auntil') : '' },
+        short: (fd.get('short') || '').trim() || TD.autoShort(fd.get('name').trim()), desc: (fd.get('desc') || '').trim(), skills: fd.getAll('skills'), training: (fd.get('training') || '').trim(), stepsOnPrint: !!fd.get('stepsOnPrint'),
         instructions: fd.get('instructions').split('\n').map(x => x.trim()).filter(Boolean), checklist: fd.get('checklist').split('\n').map(x => x.trim()).filter(Boolean),
       };
       if (id) state.tasks[state.tasks.findIndex(x => x.id === id)] = t; else state.tasks.push(t);

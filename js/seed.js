@@ -326,7 +326,7 @@
       used.add(id);
       const [ws, we] = win.split('-');
       const priority = flags.includes('E') ? 'essential' : flags.includes('M') ? 'canMove' : 'standard';
-      return {
+      return root.MHM.TaskDetails.fill({
         id, name, categoryId: cat, areaIds: [], freq: parseFreq(freq), preferredDays: [],
         window: [ws, we], minutes: min, difficulty: diff,
         assistMode: assist === 'R' ? 'required' : assist === 'O' ? 'optional' : 'none',
@@ -337,7 +337,7 @@
         eligible: cat === 'driver' ? 'driver' : 'helpers',
         instructions: INSTRUCTIONS[name] || [], handbookRef: ref, checklist: [], active: true,
         mealSlot: MEAL_TASKS[name] || '',
-      };
+      });
     });
   }
 
