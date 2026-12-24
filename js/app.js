@@ -369,21 +369,31 @@
   const leadCatsOf = (seg, sid) => Object.entries(seg.leads).filter(([, id]) => id === sid).map(([c]) => cat(c).name);
 
   // ---------- shell ----------
-  const NAV = [
-    ['today', '🏠', 'Today'], ['day', '📅', 'Day schedule'], ['week', '🗓️', '7-day schedule'], ['leads', '🔁', 'Leads & Rotation'],
-    ['month', '📆', 'Tasks — Month & Year'], ['planner', '🎂', 'Event planner'], ['meals', '🍲', 'Meals & Recipes'],
-    ['tasks', '✅', 'Task Library'], ['staff', '👥', 'Staff'], ['attendance', '📌', 'Calendar'], ['settings', '⚙️', 'Settings'],
-    null,
-    ['payroll', '💰', 'Payroll & Vale'], ['contrib', '🏛', 'Contributions & Benefits'],
-    null,
-    ['account', '⚠️', 'Accountability'], ['coaching', '📝', 'Coaching Log'],
-    ['training', '🎓', 'Training'], ['handbook', '📘', 'Handbook'], ['reports', '📊', 'Reports'],
-    null,
-    ['health', '🩺', 'Health'], ['hcheck', '💊', 'Medicine checklist'], ['hpeople', '👪', 'Health — People'], ['hdoctors', '🏥', 'Doctors & clinics'], ['happts', '📋', 'Appointments'], ['hmeds', '💉', 'Medicines'], ['hdose', '🧮', 'Dose calculator'],
+  // Menu by category (24 Dec 2026). Health's own screens are tabs inside "Health records", so they are not repeated here.
+  const NAV_TOP = ['today', '🏠', 'Today'];
+  const NAV = [ // [id, category, open at first, screens]
+    ['schedule', 'Schedule', true, [['day', '📅', 'Day schedule'], ['week', '🗓️', '7-day schedule'], ['month', '📆', 'Month & Year'], ['attendance', '📌', 'Calendar'], ['planner', '🎂', 'Event planner']]],
+    ['house', 'Housework & Meals', true, [['tasks', '✅', 'Task Library'], ['leads', '🔁', 'Leads & Rotation'], ['meals', '🍲', 'Meals & Recipes']]],
+    ['health', 'Family Health', true, [['hcheck', '💊', 'Medicine checklist'], ['health', '🩺', 'Health records']]],
+    ['staff', 'Staff', false, [['staff', '👥', 'Staff records'], ['training', '🎓', 'Training'], ['coaching', '📝', 'Coaching Log'], ['account', '⚠️', 'Accountability'], ['handbook', '📘', 'Handbook']]],
+    ['pay', 'Pay & Benefits', false, [['payroll', '💰', 'Payroll & Vale'], ['contrib', '🏛', 'Contributions & Benefits']]],
+    ['admin', 'Reports & Settings', false, [['reports', '📊', 'Reports'], ['settings', '⚙️', 'Settings']]],
   ];
+  const NAV_KEY = 'mhm.menu'; // which categories this device has opened or closed
+  let navSet = {}; try { navSet = JSON.parse(localStorage.getItem(NAV_KEY)) || {}; } catch (e) { /* use the defaults */ }
+  const saveNavSet = () => { try { localStorage.setItem(NAV_KEY, JSON.stringify(navSet)); } catch (e) { /* not remembered */ } };
+  const navView = v => v !== 'hcheck' && HEALTH_VIEWS.includes(v) ? 'health' : v; // the Health tabs all light up "Health records"
+  const navGroupOf = v => NAV.find(g => g[3].some(n => n[0] === navView(v)));
+  const navIsOpen = g => navSet[g[0]] != null ? navSet[g[0]] : g[2] || g === navGroupOf(ui.view);
   function renderNav() {
-    document.getElementById('nav').innerHTML = `<div class="brand">${esc(state.settings.householdName)}<small>Home Manager</small></div>${syncChip()}` +
-      NAV.map(n => n ? `<a data-act="nav" data-v="${n[0]}" class="${ui.view === n[0] ? 'on' : ''}${n[3] ? ' later' : ''}"><span>${n[1]}</span>${esc(n[2])}${n[3] ? `<span class="tag">Phase ${n[3]}</span>` : ''}</a>` : '<div class="sep"></div>').join('');
+    const cur = navView(ui.view), here = navGroupOf(ui.view), item = here ? here[3].find(n => n[0] === cur) : NAV_TOP;
+    const link = n => `<a href="#" data-act="nav" data-v="${n[0]}" class="${cur === n[0] ? 'on' : ''}"${cur === n[0] ? ' aria-current="page"' : ''}><span>${n[1]}</span>${esc(n[2])}</a>`;
+    const el = document.getElementById('nav');
+    el.classList.toggle('open', !!ui.menuOpen);
+    el.innerHTML = `<div class="brand">${esc(state.settings.householdName)}<small>Home Manager</small></div>
+      <button class="nav-toggle" data-act="menu-toggle" aria-expanded="${!!ui.menuOpen}"><b>${ui.menuOpen ? '✕ Close' : '☰ Menu'}</b><span>${item[1]} ${esc(item[2])}</span></button>
+      <div class="nav-body">${syncChip()}${link(NAV_TOP)}${NAV.map(g => { const o = navIsOpen(g);
+        return `<button class="nav-group${g === here ? ' here' : ''}" data-act="nav-group" data-g="${g[0]}" aria-expanded="${o}">${esc(g[1])}<i>${o ? '▾' : '▸'}</i></button><div class="nav-items"${o ? '' : ' hidden'}>${g[3].map(link).join('')}</div>`; }).join('')}</div>`;
   }
   function render() {
     renderNav();
@@ -1273,7 +1283,7 @@
       const ns = E.noSchoolOn(state, d), wkday = U.dow(d) >= 1 && U.dow(d) <= 5;
       const hol = (ns && wkday ? `<div class="ac hol" data-act="ns-new" data-id="${ns.id}" title="${esc((E.NO_SCHOOL[ns.reason] || E.NO_SCHOOL.other)[1] + (ns.note ? ': ' + ns.note : ''))} — click to edit">${noSchoolLabel(d)}</div>` : '')
         + birthdaysOn(d).map(b => `<div class="ac bday">${esc(bdayText(b))}</div>`).join('')
-        + apptsOn(d).map(a => `<div class="ac med" data-act="nav" data-v="happts" title="Doctor's appointment — open Health › Appointments">${esc(apptShort(a))}</div>`).join('');
+        + apptsOn(d).map(a => `<div class="ac med" data-act="nav" data-v="happts" title="Doctor's appointment — open Health records › Appointments">${esc(apptShort(a))}</div>`).join('');
       const chips = staff.filter(s => E.isActive(s, d)).map(s => { const x = attShort(r.status[d][s.id]); return x ? `<div class="ac ${x[1]}" data-act="exc-new" data-id="${s.id}" data-d="${d}" title="${esc((s.nickname || s.fullName) + ': ' + r.status[d][s.id].label)}"><b>${esc((n => n.length <= 10 ? n : n.split(' ')[0])(s.nickname || s.fullName))}</b> ${esc(x[0])}</div>` : ''; }).join('');
       cells.push(`<div class="mc att${d >= ms && d <= me ? '' : ' out'}${d === today ? ' today' : ''}${nh ? ' nohelper' : ''}" data-act="exc-new" data-d="${d}" title="Click to record a day-off, absence or errand on ${fmtD(d)}">
         <div class="md">${+d.slice(8)}</div>${hol}${evs.filter(e => !(e.type === 'holiday' && hol)).map(e => `<div class="ac evt" data-act="event-new" data-id="${e.seriesId || e.id}" title="${esc(E.EVENT_TYPES[e.type].label)} — click to edit">${evIcon(e)} ${esc(e.title || E.EVENT_TYPES[e.type].label)}${e.startTime && e.date === d ? ' ' + e.startTime : ''}</div>`).join('')}${nh ? '<div class="ac bad">No helper</div>' : ''}${chips}</div>`);
@@ -3813,7 +3823,9 @@
 
   // ---------- actions ----------
   const ACT = {
-    nav: ds => { if (!HEALTH_VIEWS.includes(ds.v)) ui.hUnlocked = false; ui.view = ds.v; if (['day', 'week'].includes(ds.v) && !ui.date) ui.date = todayStr(); render(); window.scrollTo(0, 0); },
+    'menu-toggle': () => { ui.menuOpen = !ui.menuOpen; renderNav(); },
+    'nav-group': ds => { const g = NAV.find(x => x[0] === ds.g); navSet[g[0]] = !navIsOpen(g); saveNavSet(); renderNav(); const b = document.querySelector('#nav [data-g="' + g[0] + '"]'); if (b) b.focus(); },
+    nav: ds => { ui.menuOpen = false; const ng = navGroupOf(ds.v); if (ng && navSet[ng[0]] === false) { delete navSet[ng[0]]; saveNavSet(); } if (!HEALTH_VIEWS.includes(ds.v)) ui.hUnlocked = false; ui.view = ds.v; if (['day', 'week'].includes(ds.v) && !ui.date) ui.date = todayStr(); render(); window.scrollTo(0, 0); },
     close: () => closeModal(),
     'modal-bg': (ds, el, e) => { if (e.target === el) closeModal(); },
     'goto-day': ds => { ui.date = ds.d; ui.view = 'day'; closeModal(); render(); window.scrollTo(0, 0); },

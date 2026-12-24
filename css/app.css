@@ -17,12 +17,9 @@ h1 { font-size: 22px; margin: 0; } h2 { font-size: 17px; margin: 0 0 10px; } h3 
 .nav { background: var(--brand); color: #e9f1ee; padding: 18px 10px; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
 .brand { font-weight: 700; font-size: 16px; padding: 4px 10px 16px; line-height: 1.2; }
 .brand small { display: block; font-weight: 400; opacity: .7; font-size: 12px; margin-top: 2px; }
-.nav a { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; color: inherit; text-decoration: none; font-size: 14px; cursor: pointer; }
+.nav a { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 8px; color: inherit; text-decoration: none; font-size: 14px; cursor: pointer; }
 .nav a:hover { background: rgba(255,255,255,.08); }
 .nav a.on { background: rgba(255,255,255,.16); font-weight: 600; }
-.nav a.later { opacity: .55; }
-.nav .tag { margin-left: auto; font-size: 10.5px; background: rgba(255,255,255,.15); padding: 1px 6px; border-radius: 10px; }
-.nav .sep { height: 1px; background: rgba(255,255,255,.15); margin: 10px 8px; }
 .main { padding: 22px 28px 60px; min-width: 0; }
 .head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
 .head .sub { color: var(--ink-3); font-size: 13.5px; }
@@ -279,10 +276,11 @@ table.year .ym { display: inline-block; min-width: 22px; padding: 1px 4px; borde
 
 @media (max-width: 900px) {
   .app { grid-template-columns: 1fr; }
-  .nav { position: sticky; top: 0; height: auto; display: flex; overflow-x: auto; padding: 8px; gap: 2px; z-index: 20; }
-  .nav .brand, .nav .sep { display: none; }
-  .nav a { flex: none; padding: 7px 10px; font-size: 13px; }
-  .nav .tag { display: none; }
+  .nav { height: auto; max-height: 100vh; padding: 8px 12px; z-index: 20; }
+  .nav .brand, .nav:not(.open) .nav-body { display: none; }
+  .nav .nav-toggle { display: flex; }
+  .nav.open .nav-body { padding: 8px 0 12px; }
+  .nav a, .nav .nav-group { padding-top: 10px; padding-bottom: 10px; }
   .main { padding: 16px 16px 60px; }
   .g2, .g3 { grid-template-columns: 1fr; }
   .form { grid-template-columns: 1fr; }
@@ -306,3 +304,11 @@ table.td-tbl th, table.td-tbl td { vertical-align: top; overflow-wrap: normal; }
 table.td-tbl tr.group td { background: #faf8f3; } table.td-tbl tr.inactive { opacity: .6; }
 ol.td-steps { margin: 0; padding-left: 18px; font-size: 13px; }
 #print-root table.td-tbl { min-width: 0; } #print-root ol.td-steps { font-size: inherit; padding-left: 14px; }
+/* Menu by category (24 Dec 2026) */
+.nav-group { display: flex; align-items: center; width: 100%; margin-top: 8px; padding: 6px 10px; border: 0; border-top: 1px solid rgba(255,255,255,.14); background: none; color: #cfe0d9; font-size: 12.5px; font-weight: 700; letter-spacing: .02em; text-align: left; cursor: pointer; }
+.nav-group i { margin-left: auto; font-style: normal; font-size: 14px; }
+.nav-group:hover, .nav-group.here { color: #fff; }
+.nav a:focus-visible, .nav button:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+.nav-toggle { display: none; width: 100%; gap: 14px; align-items: center; padding: 8px 6px; border: 0; background: none; color: #fff; font-size: 15px; text-align: left; cursor: pointer; }
+.nav-toggle span { margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (min-width: 901px) { .nav-toggle { display: none !important; } }
