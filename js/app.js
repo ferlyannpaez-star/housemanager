@@ -253,6 +253,24 @@
       s.audit.unshift({ at: new Date().toISOString(), user: 'Owner', action: 'Applied owner requests', detail: 'Tasks have a short name for the task screens, and a description, training and steps in the Task Library' });
       s.decisions = 20;
     }
+    // decisions 21 (27 Dec 2026): the family's House Rules and "Honesty at All Times" added to the handbook, published as a new version
+    if (done < 21) {
+      const hb = s.handbook, H = MHM.HandbookText;
+      if (hb && H && H.addHouseRules) {
+        const cur = (hb.versions || [])[(hb.versions || []).length - 1], copy = x => JSON.parse(JSON.stringify(x));
+        if (hb.draft && hb.draft.sections && H.addHouseRules(hb.draft.sections)) hb.draft.sections = MHM.Phase4.sortSections(hb.draft.sections);
+        if (cur) { // from the published text, so unpublished draft changes stay in the draft
+          const secs = copy(cur.sections);
+          if (H.addHouseRules(secs)) {
+            const v = MHM.Phase4.nextVersion(cur.version);
+            hb.versions.push({ version: v, publishedOn: todayStr(), sections: MHM.Phase4.sortSections(secs), note: 'House Rules added (3.6), with Honesty at All Times (3.5); honesty now opens the handbook' });
+            s.audit = s.audit || [];
+            s.audit.unshift({ at: new Date().toISOString(), user: 'Owner', action: 'Applied owner requests', detail: 'House Rules and honesty first added to the handbook; published v' + v });
+          }
+        }
+      }
+      s.decisions = 21;
+    }
     return s;
   }
   let state = MHM.Seed.create();

@@ -544,10 +544,58 @@ Employer will provide details separately and may attach them as an addendum.`],
    ◦ Accidents or near-accidents, even minor ones
    ◦ Upcoming registration, insurance, or PMS (maintenance) dates`],
   ];
+  /* ---- House rules (HOUSE RULES.docx, added 27 Dec 2026 at the owner's request; honesty first) ----
+     The ten rules are the family's own words (one typing slip corrected in rule 8). §3.5 and the opening of §1 were drafted from the
+     handbook and the rules, for the owner to review. addHouseRules() is also used once for households already saved (decisions 21). */
+  const HONESTY_TOP = `HONESTY COMES FIRST, AT ALL TIMES. We can teach a task, replace a broken plate, and fix a mistake. We cannot do that if we do not know the truth. Honesty keeps everyone safe. See 3.5 and the House Rules in 3.6.
+
+`;
+  const HOUSE_RULES = [
+    ['3.5', 'Honesty at All Times', `Honesty is the most important rule in this home. Tell the truth right away, even when it is hard.
+• If something breaks or is damaged, say so immediately.
+• If you forgot a task or could not finish it, say so and explain why.
+• Say a task is done, or tick it on your checklist, only when it is really done.
+• If a child is hurt or has an accident, tell the parents immediately, even if it seems minor.
+• If you made a mistake, tell us. Mistakes help us learn. Lying turns a small mistake into a big problem.
+• If you find money, jewelry, or any item that is not yours, give it to the employer.
+• Give the correct change and the receipts for anything you buy for the house.
+• Ask before you borrow or take anything, even if it is small.
+• If you do not know how to do something, say so. We will show you.`],
+    ['3.6', 'Our House Rules', `These are the rules of the whole family, parents and children. We ask everyone who lives or works in our home to follow them too.
+• Rule 1. “Your voice matters. Speak with kindness.” Speak kindly and clearly. Firm voices are okay; disrespect is not. No shouting, name-calling, or hurtful words.
+• Rule 2. “You can change your mind. You can take a break.” Just tell the truth. Honesty keeps everyone safe.
+• Rule 3. “It’s okay to feel angry, sad, or scared.” All feelings are allowed. They help you know what you need.
+• Rule 4. “Handle conflict respectfully.” No hitting, throwing, or slamming doors. If you are angry, take a break. Apologize if you are wrong.
+• Rule 5. “You don’t have to make anyone happy.” It’s not your job to please anyone or make anyone feel comfortable. Your job is to be kind.
+• Rule 6. “You can always ask for help.” Independence grows from knowing when you need to ask for help, not by doing everything alone.
+• Rule 7. “Mistakes help your brain grow.” In fact, your brain doesn’t grow as much when you are always right. But be honest when they happen. Lying turns a small mistake into a big problem.
+• Rule 8. “You can still be kind when you say NO.” Everyone’s space, body, and things are to be treated with respect, including yours.
+• Rule 9. “You are always enough, just as you are.” No grade, behavior, or mood can take that away.
+• Rule 10. “Home is your safe place.” Home is where love is steady, and punishment teaches responsibility and discipline, not fear or to hurt.
+
+For helpers and the driver: only the parents discipline the children (see 3.1).`],
+  ];
+  /** Add honesty first (§1), Honesty at All Times and Our House Rules (§3) to a list of sections; nothing already written is replaced. */
+  function addHouseRules(list) {
+    let n = 0;
+    const one = list.find(x => x.num === '1');
+    if (one && !/HONESTY COMES FIRST/.test(one.body || '')) { one.body = HONESTY_TOP + (one.body || ''); n++; }
+    const nums = HOUSE_RULES.map(([num, title]) => {
+      const have = list.find(x => x.title.toLowerCase() === title.toLowerCase()); if (have) return have.num;
+      let k = Number(num.slice(2)); while (list.some(x => x.num === '3.' + k)) k++;
+      list.push({ num: '3.' + k, title, body: HOUSE_RULES.find(r => r[1] === title)[2] }); n++; return '3.' + k;
+    });
+    if (one && n) one.body = one.body.replace('See 3.5 and the House Rules in 3.6.', `See ${nums[0]} and the House Rules in ${nums[1]}.`);
+    return n;
+  }
+  const sections = S.map(([num, title, body]) => ({ num, title, body }));
+  addHouseRules(sections);
+  const key = x => x.num.split('.').map(p => String(p).padStart(3, '0')).join('.');
+  sections.sort((a, b) => (key(a) < key(b) ? -1 : 1));
   root.MHM = root.MHM || {};
   root.MHM.HandbookText = {
     title: 'Housekeeping Policy and House Helper Handbook',
     source: "Household's own text, provided 13 Nov 2026",
-    sections: S.map(([num, title, body]) => ({ num, title, body })),
+    sections, addHouseRules,
   };
 })(typeof window !== 'undefined' ? window : globalThis);
