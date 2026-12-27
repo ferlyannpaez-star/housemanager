@@ -545,7 +545,7 @@ Employer will provide details separately and may attach them as an addendum.`],
    ◦ Upcoming registration, insurance, or PMS (maintenance) dates`],
   ];
   /* ---- House rules (HOUSE RULES.docx, added 27 Dec 2026 at the owner's request; honesty first) ----
-     The ten rules are the family's own words (one typing slip corrected in rule 8). §3.5 and the opening of §1 were drafted from the
+     The ten rules were the children's; reworded for household helpers the same day at the owner's request, honesty as rule 1. §3.5 and the opening of §1 were drafted from the
      handbook and the rules, for the owner to review. addHouseRules() is also used once for households already saved (decisions 21). */
   const HONESTY_TOP = `HONESTY COMES FIRST, AT ALL TIMES. We can teach a task, replace a broken plate, and fix a mistake. We cannot do that if we do not know the truth. Honesty keeps everyone safe. See 3.5 and the House Rules in 3.6.
 
@@ -561,7 +561,20 @@ Employer will provide details separately and may attach them as an addendum.`],
 • Give the correct change and the receipts for anything you buy for the house.
 • Ask before you borrow or take anything, even if it is small.
 • If you do not know how to do something, say so. We will show you.`],
-    ['3.6', 'Our House Rules', `These are the rules of the whole family, parents and children. We ask everyone who lives or works in our home to follow them too.
+    ['3.6', 'House Rules for Household Helpers', `Everyone who works in our home follows these rules.
+• Rule 1. Be honest at all times. Tell us the truth right away, even when it is hard. Honesty keeps everyone safe.
+• Rule 2. Speak with kindness. Be polite and clear with everyone. No shouting, name-calling, or hurtful words.
+• Rule 3. Tell us how you are. It is okay to feel tired, sad, or upset. Talk to us calmly, and take a short break if you need one.
+• Rule 4. Handle conflict respectfully. No hitting, throwing, or slamming doors. Calm down first, say sorry if you are wrong, and ask us to help if you cannot settle it.
+• Rule 5. Do your best. You do not have to be perfect or please everyone. Do your work with care and be kind.
+• Rule 6. Ask for help. If a task is heavy, new, or not clear, ask us or the other helper. You do not have to do everything alone.
+• Rule 7. Learn from your mistakes. Everyone makes mistakes. Tell us, fix it, and learn from it. Lying turns a small mistake into a big problem.
+• Rule 8. Respect everyone’s space, body, and things. This includes yours. You may politely say no to anything unsafe or wrong, and tell us about it.
+• Rule 9. You are a valued part of our home. One mistake or one bad day does not change that.
+• Rule 10. Keep our home a safe place. Nobody may hurt, scare, or shame anyone here. Only the parents discipline the children (see 3.1).`],
+  ];
+  /** The first wording (27 Dec 2026, morning): the children's own rules. Kept only so that it can be recognised and replaced. */
+  const KIDS_RULES = `These are the rules of the whole family, parents and children. We ask everyone who lives or works in our home to follow them too.
 • Rule 1. “Your voice matters. Speak with kindness.” Speak kindly and clearly. Firm voices are okay; disrespect is not. No shouting, name-calling, or hurtful words.
 • Rule 2. “You can change your mind. You can take a break.” Just tell the truth. Honesty keeps everyone safe.
 • Rule 3. “It’s okay to feel angry, sad, or scared.” All feelings are allowed. They help you know what you need.
@@ -573,8 +586,7 @@ Employer will provide details separately and may attach them as an addendum.`],
 • Rule 9. “You are always enough, just as you are.” No grade, behavior, or mood can take that away.
 • Rule 10. “Home is your safe place.” Home is where love is steady, and punishment teaches responsibility and discipline, not fear or to hurt.
 
-For helpers and the driver: only the parents discipline the children (see 3.1).`],
-  ];
+For helpers and the driver: only the parents discipline the children (see 3.1).`;
   /** Add honesty first (§1), Honesty at All Times and Our House Rules (§3) to a list of sections; nothing already written is replaced. */
   function addHouseRules(list) {
     let n = 0;
@@ -588,6 +600,11 @@ For helpers and the driver: only the parents discipline the children (see 3.1).`
     if (one && n) one.body = one.body.replace('See 3.5 and the House Rules in 3.6.', `See ${nums[0]} and the House Rules in ${nums[1]}.`);
     return n;
   }
+  /** Replace the children's rules with the rules for helpers, only where the text was not edited. */
+  function helperRules(list) {
+    const x = list.find(y => y.title === 'Our House Rules' && y.body === KIDS_RULES); if (!x) return 0;
+    x.title = HOUSE_RULES[1][1]; x.body = HOUSE_RULES[1][2]; return 1;
+  }
   const sections = S.map(([num, title, body]) => ({ num, title, body }));
   addHouseRules(sections);
   const key = x => x.num.split('.').map(p => String(p).padStart(3, '0')).join('.');
@@ -596,6 +613,6 @@ For helpers and the driver: only the parents discipline the children (see 3.1).`
   root.MHM.HandbookText = {
     title: 'Housekeeping Policy and House Helper Handbook',
     source: "Household's own text, provided 13 Nov 2026",
-    sections, addHouseRules,
+    sections, addHouseRules, helperRules, KIDS_RULES,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

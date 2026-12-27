@@ -271,6 +271,25 @@
       }
       s.decisions = 21;
     }
+    // decisions 22 (27 Dec 2026): the ten rules were the children's; reworded for household helpers (text the owner edited is left alone)
+    if (done < 22) {
+      const hb = s.handbook, H = MHM.HandbookText;
+      if (hb && H && H.helperRules) {
+        if (hb.draft && hb.draft.sections) H.helperRules(hb.draft.sections);
+        const cur = (hb.versions || [])[(hb.versions || []).length - 1];
+        if (cur) {
+          const secs = JSON.parse(JSON.stringify(cur.sections));
+          if (H.helperRules(secs)) {
+            const signed = (s.handbookAcks || []).some(a => a.version === cur.version), note = 'House Rules reworded for household helpers (3.6), honesty as rule 1';
+            if (signed) hb.versions.push({ version: MHM.Phase4.nextVersion(cur.version), publishedOn: todayStr(), sections: secs, note });
+            else { cur.sections = secs; cur.note = (cur.note ? cur.note + '. ' : '') + note; } // nobody has signed it yet: corrected in place
+            s.audit = s.audit || [];
+            s.audit.unshift({ at: new Date().toISOString(), user: 'Owner', action: 'Applied owner requests', detail: note + '; handbook v' + (hb.versions[hb.versions.length - 1].version) });
+          }
+        }
+      }
+      s.decisions = 22;
+    }
     return s;
   }
   let state = MHM.Seed.create();
