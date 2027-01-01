@@ -290,6 +290,25 @@
       }
       s.decisions = 22;
     }
+    // decisions 23 (1 Jan 2027): §13 Salary, benefits and termination written from the contracts (only where it is still the empty outline)
+    if (done < 23) {
+      const hb = s.handbook, H = MHM.HandbookText;
+      if (hb && H && H.payTerms) {
+        if (hb.draft && hb.draft.sections && H.payTerms(hb.draft.sections)) hb.draft.sections = MHM.Phase4.sortSections(hb.draft.sections);
+        const cur = (hb.versions || [])[(hb.versions || []).length - 1];
+        if (cur) {
+          const secs = JSON.parse(JSON.stringify(cur.sections));
+          if (H.payTerms(secs)) {
+            const signed = (s.handbookAcks || []).some(a => a.version === cur.version), note = 'Salary, benefits and terms written (section 13)', sorted = MHM.Phase4.sortSections(secs);
+            if (signed) hb.versions.push({ version: MHM.Phase4.nextVersion(cur.version), publishedOn: todayStr(), sections: sorted, note });
+            else { cur.sections = sorted; cur.note = (cur.note ? cur.note + '. ' : '') + note; } // nobody has signed it yet: completed in place
+            s.audit = s.audit || [];
+            s.audit.unshift({ at: new Date().toISOString(), user: 'Owner', action: 'Applied owner requests', detail: note + '; handbook v' + (hb.versions[hb.versions.length - 1].version) });
+          }
+        }
+      }
+      s.decisions = 23;
+    }
     return s;
   }
   let state = MHM.Seed.create();

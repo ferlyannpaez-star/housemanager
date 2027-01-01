@@ -605,14 +605,80 @@ For helpers and the driver: only the parents discipline the children (see 3.1).`
     const x = list.find(y => y.title === 'Our House Rules' && y.body === KIDS_RULES); if (!x) return 0;
     x.title = HOUSE_RULES[1][1]; x.body = HOUSE_RULES[1][2]; return 1;
   }
+  /* ---- §13 Salary, benefits and terms (1 Jan 2027, owner's request) ----
+     From the household's 2026 contracts; no salary amount on purpose. SSS/PhilHealth/Pag-IBIG, paid leave and 13th month in the first 6 months follow
+     the kasambahay law (RA 10361). payTerms() is also used once for households already saved (decisions 23). */
+  const PAY_OLD = S.find(r => r[0] === '13')[2];
+  const PAY_TOP = `This section explains the pay, benefits, and terms for household helpers. Each helper’s own salary is written in the contract that the helper and the employer sign. The driver’s terms are in the driver’s contract.
+If this section and the signed contract differ, ask the employer. Nothing here takes away a benefit given by law.`;
+  const PAY_TERMS = [
+    ['13.1', 'Salary and Payday', `• The monthly salary is written in the contract.
+• Salary is paid every two weeks.
+• A payslip is given every payday. It shows the salary, every deduction, and the amount received.
+• Check the payslip, ask about anything that is not clear, then sign it.
+• Any change in salary is written in a new contract signed by both sides.`],
+    ['13.2', 'Deductions and Vale', `Only these may be deducted from the salary:
+• Vale (salary advance). The total may not be more than one month’s salary. How it will be paid back is agreed on and signed first.
+• Absences beyond the day off, counted as a half day or a whole day.
+• The helper’s share in SSS, PhilHealth, and Pag-IBIG. The employer pays the employer’s share.
+• Other debts that both sides agreed on.`],
+    ['13.3', 'Benefits', `From the first day:
+• Meals, a place to sleep, and basic toiletries (shampoo, conditioner, soap, and sanitary napkins)
+• One day off every week
+• Medical help as explained in 13.5, and a yearly medical check-up
+After one month of work:
+• SSS, PhilHealth, and Pag-IBIG coverage
+• 13th month pay, given at Christmas, based on the months worked in the year
+For regular helpers:
+• A cash gift on the helper’s birthday
+• A yearly salary increase, as written in the contract
+After one year of work:
+• Five days of paid leave every year`],
+    ['13.4', 'Day Off and Absences', `• If the day off is Saturday, the helper may leave on Friday at 7:00 PM and is expected back on Saturday evening.
+• If the day off is Sunday, the helper may leave on Saturday at 7:00 PM and is expected back on Sunday evening.
+• Tell the employer and the other helper your plan before you leave.
+• Days off may be saved up only if this is agreed on first.
+• If the employer asks the helper to work on the day off and the helper agrees, one extra day’s pay is given, unless both agree on a replacement rest day (see 2.4).
+• If you cannot be back on time, send a chat message, call, or text before the time. A half day or a whole day may be deducted.
+• If there is no word for 48 hours and the employer cannot reach the helper, this is treated as leaving the job.
+• For long holidays such as Christmas and Holy Week, days off are agreed on together so that the house is never left empty.`],
+    ['13.5', 'When You Are Sick or Hurt', `Tell the employer right away if you are hurt, even if it seems minor.
+The employer takes care of:
+• Accidents and injuries while working
+• Common illnesses such as cough, colds, fever, and flu
+• Body pain caused by work
+• Simple illnesses such as toothache and dysmenorrhea
+The employer does not pay for the treatment of:
+• Illnesses the helper had before starting work
+• Serious illnesses that were not caused by the work
+• Problems from a health condition that was left untreated
+Check-ups are scheduled with the employer. A check-up that is not on a day off counts as an absence. Show the laboratory results and the doctor’s prescription.`],
+    ['13.6', 'Trial Period and Becoming Regular', `• The first contract is for 6 months. A medical check-up is done when the helper starts.
+• After 6 months, if the employer and the helper both agree to continue, a regular contract is signed.
+• A helper who becomes regular receives a cash incentive of ₱3,000.`],
+    ['13.7', 'Leaving the Job', `• During the first 6 months, please tell the employer 1 month before leaving.
+• Regular helpers, please tell the employer 3 months before leaving.
+• Any remaining vale or debt is paid in cash or deducted from the final pay.
+• If the employer paid the fare to come here and the helper leaves before 6 months, the fare is paid back.
+• The employer gives the final pay, including the 13th month pay earned, and the helper’s papers.
+• Serious or repeated violation of the contract or the house rules may be a reason to end the contract.
+• Any disagreement is talked about first. If it is not settled, it may be brought to the barangay, then to DOLE.`],
+  ];
+  /** Fill §13 only where it is still the empty outline; a section the owner already wrote is left alone. */
+  function payTerms(list) {
+    const x = list.find(y => y.num === '13' && (y.body || '').trim() === PAY_OLD.trim());
+    if (!x || list.some(y => /^13\./.test(y.num))) return 0;
+    x.body = PAY_TOP; PAY_TERMS.forEach(([num, title, body]) => list.push({ num, title, body })); return 1;
+  }
   const sections = S.map(([num, title, body]) => ({ num, title, body }));
   addHouseRules(sections);
+  payTerms(sections);
   const key = x => x.num.split('.').map(p => String(p).padStart(3, '0')).join('.');
   sections.sort((a, b) => (key(a) < key(b) ? -1 : 1));
   root.MHM = root.MHM || {};
   root.MHM.HandbookText = {
     title: 'Housekeeping Policy and House Helper Handbook',
     source: "Household's own text, provided 13 Nov 2026",
-    sections, addHouseRules, helperRules, KIDS_RULES,
+    sections, addHouseRules, helperRules, KIDS_RULES, payTerms, PAY_OLD,
   };
 })(typeof window !== 'undefined' ? window : globalThis);
